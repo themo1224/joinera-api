@@ -65,6 +65,7 @@ class BuildApplicantDirectoryItem
             'approvedByEmail' => $approvedBy?->email,
             'approvedAt' => $profile?->approved_at?->toISOString(),
             'readiness' => $readiness['readiness'],
+            'readinessReason' => $readiness['reason'],
             'matchEligible' => $eligibility['eligible'],
             'matchEligibilityReasons' => $eligibility['reasons'],
             'mailboxState' => ($mailbox?->state ?? MailboxState::Pending)->value,

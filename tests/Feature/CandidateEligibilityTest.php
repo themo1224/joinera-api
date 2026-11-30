@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Enums\ApprovalStatus;
 use App\Enums\MailboxState;
+use App\Enums\SiteIdentityState;
 use App\Models\CvAsset;
 use App\Models\MailboxIdentity;
 use App\Models\Profile;
+use App\Models\SiteIdentity;
 use App\Models\User;
 use App\Services\ResolveCandidateEligibility;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -42,13 +44,15 @@ class CandidateEligibilityTest extends TestCase
             ->getJson('/api/v1/applicants/'.$applicant->id)
             ->assertOk()
             ->assertJsonPath('matchEligible', true)
-            ->assertJsonPath('matchEligibilityReasons', []);
+            ->assertJsonPath('matchEligibilityReasons', [])
+            ->assertJsonPath('readinessReason', 'ready');
 
         $this->actingAs($staff, 'sanctum')
             ->getJson('/api/v1/applicants')
             ->assertOk()
             ->assertJsonPath('users.0.matchEligible', true)
-            ->assertJsonPath('users.0.matchEligibilityReasons', []);
+            ->assertJsonPath('users.0.matchEligibilityReasons', [])
+            ->assertJsonPath('users.0.readinessReason', 'ready');
     }
 
     public function test_pending_approval_is_not_eligible(): void
@@ -99,6 +103,13 @@ class CandidateEligibilityTest extends TestCase
 
         $this->assertFalse($result['eligible']);
         $this->assertSame(['mailbox_not_ready'], $result['reasons']);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applicants/'.$applicant->id)
+            ->assertOk()
+            ->assertJsonPath('matchEligible', false)
+            ->assertJsonPath('matchEligibilityReasons', ['mailbox_not_ready'])
+            ->assertJsonPath('readinessReason', 'mailbox_not_ready');
     }
 
     public function test_missing_mailbox_is_not_eligible(): void
@@ -199,6 +210,14 @@ class CandidateEligibilityTest extends TestCase
             ]);
         }
 
-        return $applicant->fresh(['profile', 'cvAsset', 'mailboxIdentity']) ?? $applicant;
+        if ($withMailbox && $mailboxState === MailboxState::Ready) {
+            SiteIdentity::factory()->for($applicant)->healthy()->create([
+                'site' => 'stepstone',
+                'state' => SiteIdentityState::Healthy,
+                'paused' => false,
+            ]);
+        }
+
+        return $applicant->fresh(['profile', 'cvAsset', 'mailboxIdentity', 'siteIdentities']) ?? $applicant;
     }
 }

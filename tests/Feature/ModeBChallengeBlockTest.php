@@ -107,6 +107,68 @@ class ModeBChallengeBlockTest extends TestCase
         );
     }
 
+    public function test_challenge_login_aliases_map_to_login_wall_not_captcha(): void
+    {
+        Queue::fake([RecordApplyChallengeAlert::class]);
+
+        $this->app->instance(ModeBBrowserPort::class, new class implements ModeBBrowserPort
+        {
+            public function submit(int $userId, string $siteId, int $applicationId): ModeBBrowserResult
+            {
+                return ModeBBrowserResult::challenge('soft_signup_failed');
+            }
+        });
+
+        $application = $this->makeReadyApplication(withSiteIdentity: false);
+        $this->app->call([new SubmitApplicationJob($application->id), 'handle']);
+
+        $block = BlockEvent::query()->where('application_id', $application->id)->first();
+        $this->assertNotNull($block);
+        $this->assertSame(BlockEvent::KIND_LOGIN_WALL, $block->observed_kind);
+        $this->assertSame(BlockEvent::KIND_LOGIN_WALL, ApplyAttempt::query()->where('application_id', $application->id)->value('stop_reason'));
+    }
+
+    public function test_challenge_unknown_detail_does_not_silently_become_captcha(): void
+    {
+        Queue::fake([RecordApplyChallengeAlert::class]);
+
+        $this->app->instance(ModeBBrowserPort::class, new class implements ModeBBrowserPort
+        {
+            public function submit(int $userId, string $siteId, int $applicationId): ModeBBrowserResult
+            {
+                return ModeBBrowserResult::challenge('weird_custom_wall');
+            }
+        });
+
+        $application = $this->makeReadyApplication(withSiteIdentity: false);
+        $this->app->call([new SubmitApplicationJob($application->id), 'handle']);
+
+        $block = BlockEvent::query()->where('application_id', $application->id)->first();
+        $this->assertNotNull($block);
+        $this->assertSame('weird_custom_wall', $block->observed_kind);
+        $this->assertNotSame(BlockEvent::KIND_CAPTCHA, $block->observed_kind);
+    }
+
+    public function test_challenge_captcha_shaped_detail_maps_to_captcha(): void
+    {
+        Queue::fake([RecordApplyChallengeAlert::class]);
+
+        $this->app->instance(ModeBBrowserPort::class, new class implements ModeBBrowserPort
+        {
+            public function submit(int $userId, string $siteId, int $applicationId): ModeBBrowserResult
+            {
+                return ModeBBrowserResult::challenge('recaptcha_image_challenge');
+            }
+        });
+
+        $application = $this->makeReadyApplication(withSiteIdentity: false);
+        $this->app->call([new SubmitApplicationJob($application->id), 'handle']);
+
+        $block = BlockEvent::query()->where('application_id', $application->id)->first();
+        $this->assertNotNull($block);
+        $this->assertSame(BlockEvent::KIND_CAPTCHA, $block->observed_kind);
+    }
+
     public function test_challenge_without_site_identity_still_opens_block_and_persists_form_plan(): void
     {
         Queue::fake([RecordApplyChallengeAlert::class]);

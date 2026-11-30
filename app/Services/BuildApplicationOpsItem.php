@@ -6,6 +6,7 @@ use App\Enums\DocArtifactKind;
 use App\Models\Application;
 use App\Models\ApplyAttempt;
 use App\Models\BlockEvent;
+use App\Support\MissingInfoProfileTargets;
 use App\Support\ModeBFailureCatalog;
 use Illuminate\Support\Collection;
 
@@ -57,6 +58,12 @@ class BuildApplicationOpsItem
             ->whereNull('resolved_at')
             ->exists();
 
+        $missingInfo = $this->missingInfoPayload(
+            (int) $application->user_id,
+            $attempts[0] ?? null,
+            $application->applyAttempts->sortByDesc(static fn (ApplyAttempt $a): int => (int) $a->id)->first(),
+        );
+
         return [
             'id' => $application->id,
             'status' => $application->status->value,
@@ -88,6 +95,40 @@ class BuildApplicationOpsItem
             'manuallyCompletedById' => $application->manually_completed_by,
             'updatedAt' => $application->updated_at?->toISOString(),
             'attempts' => $attempts,
+            'missingInfo' => $missingInfo,
+        ];
+    }
+
+    /**
+     * Milestone 2 — structured Need labels + profile deep-link when latest stop is missing_info.
+     *
+     * @param  array{kind: string|null, stopReason: string|null, failureCode: string|null, failureLabel: string|null, createdAt: string|null}|null  $latestAttemptRow
+     * @return array{labels: list<string>, profileTargets: list<string>, profileHref: string}|null
+     */
+    private function missingInfoPayload(int $applicantId, ?array $latestAttemptRow, ?ApplyAttempt $latestAttemptModel): ?array
+    {
+        $stop = is_array($latestAttemptRow) ? ($latestAttemptRow['stopReason'] ?? null) : null;
+        $labels = MissingInfoProfileTargets::labelsFromStopReason(is_string($stop) ? $stop : null);
+        if ($labels === [] && ($latestAttemptRow['failureCode'] ?? null) !== 'missing_info') {
+            return null;
+        }
+        if ($labels === [] && str_starts_with(strtolower((string) $stop), 'missing_info:')) {
+            $labels = ['required fields'];
+        }
+        if ($labels === []) {
+            return null;
+        }
+
+        $formPlan = is_array($latestAttemptModel?->form_plan) ? $latestAttemptModel->form_plan : null;
+        $targets = MissingInfoProfileTargets::targetsFor($labels, $formPlan);
+        if ($targets === []) {
+            $targets = ['about'];
+        }
+
+        return [
+            'labels' => $labels,
+            'profileTargets' => $targets,
+            'profileHref' => MissingInfoProfileTargets::profileHref($applicantId, $labels, $targets),
         ];
     }
 

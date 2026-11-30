@@ -9,6 +9,7 @@ use App\Enums\SiteIdentityState;
 use App\Jobs\SubmitApplicationJob;
 use App\Models\Application;
 use App\Models\ApplyAttempt;
+use App\Models\BlockEvent;
 use App\Models\DocArtifact;
 use App\Models\Listing;
 use App\Models\MailboxIdentity;
@@ -203,6 +204,46 @@ class StaffApplicationRetryApplyTest extends TestCase
             ->assertJsonPath('code', 'site_not_ready');
 
         Queue::assertNothingPushed();
+    }
+
+    public function test_retry_apply_resolves_open_missing_info_block(): void
+    {
+        Queue::fake([SubmitApplicationJob::class]);
+
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeRetryableApplication(withSiteIdentity: false);
+
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::HardFail,
+            'stop_reason' => 'missing_info:Telefon|PLZ',
+            'form_plan' => [
+                'ready' => false,
+                'missing' => [
+                    [
+                        'field_id' => 'telefon',
+                        'label' => 'Telefon',
+                        'reason' => 'no_candidate_mapping',
+                        'profile_targets' => ['about', 'work_residence_note'],
+                    ],
+                ],
+            ],
+        ]);
+
+        $block = BlockEvent::query()->create([
+            'user_id' => $application->user_id,
+            'site' => $application->site,
+            'application_id' => $application->id,
+            'observed_kind' => BlockEvent::KIND_MISSING_INFO,
+            'resolved_at' => null,
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/applications/'.$application->id.'/retry-apply')
+            ->assertStatus(202);
+
+        $this->assertNotNull($block->fresh()->resolved_at);
+        Queue::assertPushed(SubmitApplicationJob::class);
     }
 
     private function makeRetryableApplication(

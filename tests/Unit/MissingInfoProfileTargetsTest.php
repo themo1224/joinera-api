@@ -1,0 +1,56 @@
+<?php
+
+namespace Tests\Unit;
+
+use App\Support\MissingInfoProfileTargets;
+use PHPUnit\Framework\TestCase;
+
+class MissingInfoProfileTargetsTest extends TestCase
+{
+    public function test_labels_from_stop_reason(): void
+    {
+        $this->assertSame(
+            ['Telefon', 'PLZ'],
+            MissingInfoProfileTargets::labelsFromStopReason('missing_info:Telefon|PLZ'),
+        );
+        $this->assertSame([], MissingInfoProfileTargets::labelsFromStopReason('captcha'));
+    }
+
+    public function test_phone_and_unknown_targets(): void
+    {
+        $this->assertSame(
+            ['about', 'work_residence_note'],
+            MissingInfoProfileTargets::forLabel('Telefon'),
+        );
+        $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Interessen'));
+        $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Stärken'));
+        $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Hobbies'));
+        $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Nachricht*'));
+        $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Mitteilung'));
+        $this->assertSame(['preferred_occupation'], MissingInfoProfileTargets::forLabel('Wunschberuf'));
+    }
+
+    public function test_profile_href(): void
+    {
+        $href = MissingInfoProfileTargets::profileHref(42, ['Telefon'], ['about', 'work_residence_note']);
+        $this->assertStringStartsWith('/dashboard/applicants/42?', $href);
+        $this->assertStringContainsString('need=Telefon', $href);
+        $this->assertStringContainsString('highlight=about', $href);
+    }
+
+    public function test_prefers_form_plan_profile_targets(): void
+    {
+        $targets = MissingInfoProfileTargets::targetsFor(
+            ['Interessen'],
+            [
+                'missing' => [
+                    [
+                        'label' => 'Interessen',
+                        'profile_targets' => ['about', 'work_residence_note'],
+                    ],
+                ],
+            ],
+        );
+        $this->assertSame(['about', 'work_residence_note'], $targets);
+    }
+}

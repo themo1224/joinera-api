@@ -9,6 +9,7 @@ use App\Enums\ApprovalStatus;
 use App\Jobs\SubmitApplicationJob;
 use App\Models\Application;
 use App\Models\ApplyAttempt;
+use App\Models\BlockEvent;
 use App\Models\DocArtifact;
 use App\Models\Listing;
 use App\Models\MailboxIdentity;
@@ -153,6 +154,27 @@ class ModeBFormPlanPersistTest extends TestCase
         $this->assertSame('missing_info:Telefon', $attempt->stop_reason);
         $this->assertFalse($attempt->form_plan['ready'] ?? true);
         $this->assertSame('telefon', $attempt->form_plan['missing'][0]['field_id'] ?? null);
+
+        // Milestone 2 — auto-pause via open missing_info BlockEvent (idempotent).
+        $this->assertSame(
+            1,
+            BlockEvent::query()
+                ->where('application_id', $application->id)
+                ->where('observed_kind', BlockEvent::KIND_MISSING_INFO)
+                ->whereNull('resolved_at')
+                ->count(),
+        );
+
+        $this->app->call([new SubmitApplicationJob($application->id), 'handle']);
+        $this->assertSame(
+            1,
+            BlockEvent::query()
+                ->where('application_id', $application->id)
+                ->where('observed_kind', BlockEvent::KIND_MISSING_INFO)
+                ->whereNull('resolved_at')
+                ->count(),
+            'second missing_info hard_fail must not duplicate open BlockEvent',
+        );
     }
 
     private function makeReadyApplication(): Application

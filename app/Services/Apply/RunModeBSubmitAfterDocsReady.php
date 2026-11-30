@@ -16,6 +16,7 @@ use App\Models\BlockEvent;
 use App\Models\SiteIdentity;
 use App\Support\ScrubSecrets;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Mode B submit after docs gate: call browser port, then persist outcome.
@@ -40,9 +41,9 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
             (int) $application->id,
         );
 
-        match ($result->outcome) {
+            match ($result->outcome) {
             ModeBBrowserOutcome::Success => $this->markSubmitted($application, $attempt, $result),
-            ModeBBrowserOutcome::IdentityMismatch => $this->markIdentityMismatch($attempt, $result),
+            ModeBBrowserOutcome::IdentityMismatch => $this->markIdentityMismatch($application, $attempt, $result),
             ModeBBrowserOutcome::Challenge => $this->markChallenge($application, $attempt, $result),
             ModeBBrowserOutcome::Retryable => $this->markRetryable($attempt, $result),
         };
@@ -84,8 +85,11 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
         });
     }
 
-    private function markIdentityMismatch(ApplyAttempt $attempt, ModeBBrowserResult $result): void
-    {
+    private function markIdentityMismatch(
+        Application $application,
+        ApplyAttempt $attempt,
+        ModeBBrowserResult $result,
+    ): void {
         $attempt->kind = ApplyAttemptKind::HardFail;
         // Preserve worker detail (e.g. external_apply:https://...) so Staff sees the company link.
         $detail = trim((string) ($result->detail ?? ''));
@@ -98,6 +102,35 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
             $attempt->form_plan = ScrubSecrets::array($result->formPlan);
         }
         $attempt->save();
+
+        // Milestone 2 — auto-pause queue item until Staff fills candidate profile (no SiteIdentity pause).
+        if (str_starts_with(strtolower((string) $attempt->stop_reason), 'missing_info:')) {
+            $this->openMissingInfoBlock($application);
+        }
+    }
+
+    /**
+     * Open one missing_info BlockEvent per application (idempotent while unresolved).
+     */
+    private function openMissingInfoBlock(Application $application): void
+    {
+        $exists = BlockEvent::query()
+            ->where('application_id', $application->id)
+            ->where('observed_kind', BlockEvent::KIND_MISSING_INFO)
+            ->whereNull('resolved_at')
+            ->exists();
+
+        if ($exists) {
+            return;
+        }
+
+        BlockEvent::query()->create([
+            'user_id' => $application->user_id,
+            'site' => $application->site,
+            'application_id' => $application->id,
+            'observed_kind' => BlockEvent::KIND_MISSING_INFO,
+            'resolved_at' => null,
+        ]);
     }
 
     private function markChallenge(
@@ -160,16 +193,61 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
         throw new ModeBRetryableException($result->detail ?? 'mode_b_retryable');
     }
 
+    /**
+     * Plan 45 — map worker challenge detail to BlockEvent kind without defaulting every unknown to captcha.
+     */
     private function normalizeObservedKind(?string $detail): string
     {
         $raw = strtolower(trim((string) $detail));
 
-        return match ($raw) {
-            BlockEvent::KIND_TWO_FACTOR, '2fa', 'two-factor' => BlockEvent::KIND_TWO_FACTOR,
-            BlockEvent::KIND_LOGIN_WALL, 'login', 'soft_signup_failed', 'missing_apply_email', 'not_simple_signup' => BlockEvent::KIND_LOGIN_WALL,
-            BlockEvent::KIND_COOKIE_WALL, 'cookie', 'cookie-wall' => BlockEvent::KIND_COOKIE_WALL,
-            BlockEvent::KIND_CAPTCHA => BlockEvent::KIND_CAPTCHA,
-            default => BlockEvent::KIND_CAPTCHA,
-        };
+        if ($raw === '') {
+            return BlockEvent::KIND_CAPTCHA;
+        }
+
+        if (in_array($raw, [BlockEvent::KIND_TWO_FACTOR, '2fa', 'two-factor'], true)) {
+            return BlockEvent::KIND_TWO_FACTOR;
+        }
+
+        if (in_array($raw, [
+            BlockEvent::KIND_LOGIN_WALL,
+            'login',
+            'soft_signup_failed',
+            'missing_apply_email',
+            'not_simple_signup',
+        ], true)) {
+            return BlockEvent::KIND_LOGIN_WALL;
+        }
+
+        if (in_array($raw, [BlockEvent::KIND_COOKIE_WALL, 'cookie', 'cookie-wall'], true)) {
+            return BlockEvent::KIND_COOKIE_WALL;
+        }
+
+        if (
+            $raw === BlockEvent::KIND_CAPTCHA
+            || str_starts_with($raw, 'captcha')
+            || str_contains($raw, 'recaptcha')
+            || str_contains($raw, 'hcaptcha')
+            || str_contains($raw, 'turnstile')
+            || str_contains($raw, 'friendlycaptcha')
+            || str_contains($raw, 'frc_')
+            || str_contains($raw, 'anti_robot')
+            || str_contains($raw, 'hard_captcha')
+        ) {
+            return BlockEvent::KIND_CAPTCHA;
+        }
+
+        if (
+            str_contains($raw, 'login')
+            || str_contains($raw, 'signup')
+            || str_contains($raw, 'signin')
+            || str_contains($raw, 'auth')
+            || str_contains($raw, 'anmelden')
+        ) {
+            return BlockEvent::KIND_LOGIN_WALL;
+        }
+
+        $slug = preg_replace('/[^a-z0-9_]+/', '_', $raw) ?: 'unknown_challenge';
+
+        return Str::limit($slug, 64, '');
     }
 }

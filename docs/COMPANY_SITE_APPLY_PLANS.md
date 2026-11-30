@@ -312,3 +312,11 @@
 | | **Total** | **35** |
 
 **Flow in one line:** find job on boards → open company site → understand form → fill & submit → Staff only if blocked → harden for production.
+
+---
+
+## Next: Success Rate 70–80%
+
+Plans 1–35 built the pipeline. To chase **70–80% real thank-you** rate, see:
+
+**[COMPANY_SITE_SUCCESS_RATE_70_80.md](./COMPANY_SITE_SUCCESS_RATE_70_80.md)** — tools, AI, code, logic changes, Plans **36–45**.

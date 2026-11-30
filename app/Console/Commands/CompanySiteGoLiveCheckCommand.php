@@ -27,6 +27,11 @@ class CompanySiteGoLiveCheckCommand extends Command
             'cooldown' => config('joinera.anti_block.cooldown_seconds_after_block'),
         ];
 
+        $applyCap = max(1, (int) config('joinera.apply.cap', 10));
+        $applyCapWindow = strtolower((string) config('joinera.apply.cap_window', 'daily'));
+        // Week 1 N=25: single-user daily cap < 25 cannot queue a full proof week without multi-candidate or raise.
+        $applyCapSupportsWeek1 = $applyCap >= 25 || $applyCapWindow === 'weekly';
+
         $checks = [
             [
                 'id' => 'mode_b_driver_http',
@@ -53,9 +58,27 @@ class CompanySiteGoLiveCheckCommand extends Command
                 'ok' => true,
                 'detail' => $anti,
             ],
+            [
+                // Informational for Week 1 live proof — does not fail the hard go-live gate alone.
+                'id' => 'apply_cap_week1_n25',
+                'ok' => true,
+                'warn' => ! $applyCapSupportsWeek1,
+                'detail' => [
+                    'JOINERA_APPLY_CAP' => $applyCap,
+                    'JOINERA_APPLY_CAP_WINDOW' => $applyCapWindow,
+                    'supports_single_candidate_n25' => $applyCapSupportsWeek1,
+                    'hint' => $applyCapSupportsWeek1
+                        ? 'cap can support Week 1 N=25 on one candidate (or weekly window)'
+                        : 'daily cap < 25 - raise JOINERA_APPLY_CAP=25 + JOINERA_APPLY_CAP_WINDOW=weekly, or use >=3 candidates',
+                ],
+            ],
         ];
 
-        $allOk = collect($checks)->every(static fn (array $c): bool => $c['ok'] === true);
+        $hardChecks = array_values(array_filter(
+            $checks,
+            static fn (array $c): bool => ($c['id'] ?? '') !== 'apply_cap_week1_n25'
+        ));
+        $allOk = collect($hardChecks)->every(static fn (array $c): bool => $c['ok'] === true);
 
         $payload = [
             'plan' => 35,

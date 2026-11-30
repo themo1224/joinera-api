@@ -2,6 +2,8 @@
 
 Run many real-shaped applies against mock ATS fixtures before go-live.
 
+**Role:** required **preflight** for Week 1 live proof — fixture soak is **not** the go-live gate; live thank-you % (`joinera:live-proof-report`) is. See [COMPANY_SITE_LIVE_PROOF.md](./COMPANY_SITE_LIVE_PROOF.md).
+
 ## Prerequisites
 
 - Node 20+ and Playwright browsers installed in `browser-worker/`

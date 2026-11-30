@@ -68,19 +68,25 @@ class StaffOpsReportTest extends TestCase
         ApplyAttempt::factory()->create([
             'application_id' => $failing->id,
             'kind' => ApplyAttemptKind::HardFail,
+            'stop_reason' => 'missing_company_apply_url',
         ]);
         ApplyAttempt::factory()->create([
             'application_id' => $failing->id,
             'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'worker_timeout',
+            'form_plan' => ['steps' => [['index' => 1]]],
         ]);
         ApplyAttempt::factory()->create([
             'application_id' => $failing->id,
             'kind' => ApplyAttemptKind::Success,
+            'confirmation_reference' => 'company-mock-1',
+            'form_plan' => ['confirmation' => ['detected' => true]],
         ]);
         ApplyAttempt::factory()->create([
             'application_id' => $failing->id,
             'kind' => ApplyAttemptKind::Challenge,
             'stop_reason' => 'captcha',
+            'form_plan' => ['block' => ['kind' => 'captcha']],
         ]);
 
         BlockEvent::factory()->create([
@@ -115,13 +121,72 @@ class StaffOpsReportTest extends TestCase
             ->assertJsonPath('applyOutcomes.challengeAttempts', 1)
             ->assertJsonPath('applyOutcomes.successRate', 0.25)
             ->assertJsonPath('applyOutcomes.challengeRate', 0.25)
+            ->assertJsonPath('applyOutcomes.liveThankYou.windowDays', 7)
+            ->assertJsonPath('applyOutcomes.liveThankYou.eligibleAttempts', 3)
+            ->assertJsonPath('applyOutcomes.liveThankYou.thankYouSuccesses', 1)
+            ->assertJsonPath('applyOutcomes.liveThankYou.eligibleThankYouRate', 0.3333)
+            ->assertJsonPath('applyOutcomes.liveThankYou.challengeOnEligibleRate', 0.3333)
+            ->assertJsonPath('applyOutcomes.liveThankYou14d.windowDays', 14)
             ->assertJsonPath('docCostUnits', 350)
             ->assertJsonStructure([
                 'generatedAt',
                 'intake' => [['siteId', 'lastRunAt', 'newListingCount', 'errorCount']],
                 'queue' => ['queued', 'preparingDocs', 'applying', 'submitted', 'hardFailAttempts', 'retryableAttempts'],
                 'blocks' => ['openPauseCount', 'openBlockEventCount', 'staffHelpCount', 'pausesBySite', 'pausedApplicantIds', 'challengesByKind'],
-                'applyOutcomes' => ['successAttempts', 'challengeAttempts', 'hardFailAttempts', 'retryableAttempts', 'successRate', 'challengeRate', 'staffHelpRate'],
+                'applyOutcomes' => [
+                    'successAttempts',
+                    'challengeAttempts',
+                    'hardFailAttempts',
+                    'retryableAttempts',
+                    'successRate',
+                    'challengeRate',
+                    'staffHelpRate',
+                    'liveThankYou' => [
+                        'windowDays',
+                        'eligibleAttempts',
+                        'thankYouSuccesses',
+                        'eligibleThankYouRate',
+                        'challengeOnEligibleRate',
+                        'topStopReasons',
+                        'byAts',
+                        'softgardenSlice' => [
+                            'eligibleAttempts',
+                            'thankYouSuccesses',
+                            'eligibleThankYouRate',
+                            'topStopReasons',
+                            'meetsStretchTarget',
+                        ],
+                        'plan43Signals' => [
+                            'submitClicked',
+                            'captchaResolveResolved',
+                            'resumeMidFlow',
+                            'resumeConfirmOnly',
+                            'softgardenCvNotReady',
+                            'confirmationNotFound',
+                        ],
+                        'staffResidual' => [
+                            'residualChallengeCount',
+                            'residualChallengeRate',
+                            'nonResidualChallengeCount',
+                            'residualKinds',
+                            'nonResidualKinds',
+                            'openBlocksByKind',
+                            'missingInfoOpenBlocks',
+                        ],
+                    ],
+                    'liveThankYou14d' => [
+                        'windowDays',
+                        'eligibleAttempts',
+                        'thankYouSuccesses',
+                        'eligibleThankYouRate',
+                        'challengeOnEligibleRate',
+                        'topStopReasons',
+                        'byAts',
+                        'softgardenSlice',
+                        'plan43Signals',
+                        'staffResidual',
+                    ],
+                ],
                 'funnel' => [['status', 'count']],
                 'docCostUnits',
             ]);
@@ -144,6 +209,10 @@ class StaffOpsReportTest extends TestCase
 
         $pauseBySite = collect($payload['blocks']['pausesBySite'])->keyBy('siteId');
         $this->assertSame(2, $pauseBySite['azubiyo']['openPauseCount']);
+        $this->assertSame([
+            ['code' => 'captcha', 'count' => 1],
+            ['code' => 'worker_timeout', 'count' => 1],
+        ], $payload['applyOutcomes']['liveThankYou']['topStopReasons']);
         $this->assertEqualsCanonicalizing(
             [$candidate->id, $other->id],
             $payload['blocks']['pausedApplicantIds']

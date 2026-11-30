@@ -11,6 +11,7 @@ use App\Models\BlockEvent;
 use App\Models\DocArtifact;
 use App\Models\IntakeRunSite;
 use App\Models\SiteIdentity;
+use App\Support\ModeBThankYouKpi;
 use Illuminate\Support\Facades\DB;
 
 class BuildOpsReport
@@ -35,7 +36,29 @@ class BuildOpsReport
      *         retryableAttempts: int,
      *         successRate: float|null,
      *         challengeRate: float|null,
-     *         staffHelpRate: float|null
+     *         staffHelpRate: float|null,
+     *         liveThankYou: array{
+     *             windowDays: int,
+     *             eligibleAttempts: int,
+     *             thankYouSuccesses: int,
+     *             eligibleThankYouRate: float|null,
+     *             challengeOnEligibleRate: float|null,
+     *             topStopReasons: list<array{code: string, count: int}>,
+     *             byAts: list<array{ats: string, eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>}>,
+     *             softgardenSlice: array{eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>, meetsStretchTarget: bool|null},
+     *             plan43Signals: array{submitClicked: int, captchaResolveResolved: int, resumeMidFlow: int, resumeConfirmOnly: int, softgardenCvNotReady: int, confirmationNotFound: int}
+     *         },
+     *         liveThankYou14d: array{
+     *             windowDays: int,
+     *             eligibleAttempts: int,
+     *             thankYouSuccesses: int,
+     *             eligibleThankYouRate: float|null,
+     *             challengeOnEligibleRate: float|null,
+     *             topStopReasons: list<array{code: string, count: int}>,
+     *             byAts: list<array{ats: string, eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>}>,
+     *             softgardenSlice: array{eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>, meetsStretchTarget: bool|null},
+     *             plan43Signals: array{submitClicked: int, captchaResolveResolved: int, resumeMidFlow: int, resumeConfirmOnly: int, softgardenCvNotReady: int, confirmationNotFound: int}
+     *         }
      *     },
      *     funnel: list<array{status: string, count: int}>,
      *     docCostUnits: int|null
@@ -221,7 +244,29 @@ class BuildOpsReport
      *     retryableAttempts: int,
      *     successRate: float|null,
      *     challengeRate: float|null,
-     *     staffHelpRate: float|null
+     *     staffHelpRate: float|null,
+     *     liveThankYou: array{
+     *         windowDays: int,
+     *         eligibleAttempts: int,
+     *         thankYouSuccesses: int,
+     *         eligibleThankYouRate: float|null,
+     *         challengeOnEligibleRate: float|null,
+     *         topStopReasons: list<array{code: string, count: int}>,
+     *         byAts: list<array{ats: string, eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>}>,
+     *         softgardenSlice: array{eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>, meetsStretchTarget: bool|null},
+     *         plan43Signals: array{submitClicked: int, captchaResolveResolved: int, resumeMidFlow: int, resumeConfirmOnly: int, softgardenCvNotReady: int, confirmationNotFound: int}
+     *     },
+     *     liveThankYou14d: array{
+     *         windowDays: int,
+     *         eligibleAttempts: int,
+     *         thankYouSuccesses: int,
+     *         eligibleThankYouRate: float|null,
+     *         challengeOnEligibleRate: float|null,
+     *         topStopReasons: list<array{code: string, count: int}>,
+     *         byAts: list<array{ats: string, eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>}>,
+     *         softgardenSlice: array{eligibleAttempts: int, thankYouSuccesses: int, eligibleThankYouRate: float|null, topStopReasons: list<array{code: string, count: int}>, meetsStretchTarget: bool|null},
+     *         plan43Signals: array{submitClicked: int, captchaResolveResolved: int, resumeMidFlow: int, resumeConfirmOnly: int, softgardenCvNotReady: int, confirmationNotFound: int}
+     *     }
      * }
      */
     private function applyOutcomes(): array
@@ -246,6 +291,7 @@ class BuildOpsReport
         $total = $success + $challenge + $hardFail + $retryable;
 
         $openBlocks = BlockEvent::query()->whereNull('resolved_at')->count();
+        $liveThankYouKpi = new ModeBThankYouKpi();
 
         return [
             'successAttempts' => $success,
@@ -256,6 +302,8 @@ class BuildOpsReport
             'challengeRate' => $total > 0 ? round($challenge / $total, 4) : null,
             // Staff-help rate = open blocks / challenges (1.0 when every challenge still open).
             'staffHelpRate' => $challenge > 0 ? round(min(1, $openBlocks / $challenge), 4) : ($openBlocks > 0 ? 1.0 : null),
+            'liveThankYou' => $liveThankYouKpi->snapshot(7),
+            'liveThankYou14d' => $liveThankYouKpi->snapshot(14),
         ];
     }
 

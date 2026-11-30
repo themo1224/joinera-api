@@ -100,4 +100,35 @@ class StaffDocumentIngestionTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('code', 'documents_incomplete');
     }
+
+    public function test_staff_can_upload_about_4mb_passport_pdf(): void
+    {
+        Storage::fake(CvStorage::DISK);
+        Storage::fake('local');
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User, 'name' => 'Size Ok Candidate']);
+
+        // UploadedFile::fake()->create size is kilobytes — ~4 MB under max:25600.
+        $this->actingAs($staff, 'sanctum')
+            ->post("/api/v1/users/{$candidate->id}/profile/documents", [
+                'kind' => 'passport',
+                'document' => UploadedFile::fake()->create('passport.pdf', 4096, 'application/pdf'),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('uploaded_document.kind', 'passport');
+    }
+
+    public function test_staff_cv_over_25mb_is_rejected(): void
+    {
+        Storage::fake(CvStorage::DISK);
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->post("/api/v1/users/{$candidate->id}/profile/cv", [
+                'cv' => UploadedFile::fake()->create('huge.pdf', 25601, 'application/pdf'),
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'validation_failed');
+    }
 }

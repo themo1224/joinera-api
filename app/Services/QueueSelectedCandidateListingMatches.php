@@ -6,9 +6,11 @@ use App\Enums\MatchStatus;
 use App\Enums\Role;
 use App\Exceptions\ApplyCapExceededException;
 use App\Exceptions\MatchNotProposedException;
+use App\Exceptions\MissingCompanyApplyUrlException;
 use App\Models\Application;
 use App\Models\CandidateListingMatch;
 use App\Models\User;
+use App\Support\ApplyUrlPreference;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -65,6 +67,12 @@ class QueueSelectedCandidateListingMatches
                 }
             }
 
+            $matches->loadMissing('listing');
+
+            foreach ($matches as $match) {
+                $this->assertUsableCompanyApplyUrl($match);
+            }
+
             $queuedMatches = [];
             $applications = [];
 
@@ -90,5 +98,26 @@ class QueueSelectedCandidateListingMatches
                 'applyCap' => $this->resolveApplyCapUsage->handle($candidate),
             ];
         });
+    }
+
+    private function assertUsableCompanyApplyUrl(CandidateListingMatch $match): void
+    {
+        $listing = $match->listing;
+
+        if ($listing === null) {
+            throw new MissingCompanyApplyUrlException;
+        }
+
+        $url = ApplyUrlPreference::listingApplyUrl(
+            is_string($listing->apply_url) ? $listing->apply_url : null,
+            is_string($listing->url) ? $listing->url : null,
+        );
+        $source = (string) $listing->source;
+
+        $reason = ApplyUrlPreference::companyApplyUrlIssue($source, $url);
+
+        if ($reason !== null) {
+            throw new MissingCompanyApplyUrlException($reason, $reason);
+        }
     }
 }

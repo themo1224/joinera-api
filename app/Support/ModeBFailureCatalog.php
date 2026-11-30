@@ -35,14 +35,15 @@ final class ModeBFailureCatalog
 
         if (str_starts_with(strtolower($raw), 'missing_info:')) {
             $labels = trim(substr($raw, strlen('missing_info:')));
-            $pretty = $labels !== '' ? $labels : 'required fields';
+            $parts = array_values(array_filter(array_map('trim', explode('|', $labels)), static fn ($s) => $s !== ''));
+            $pretty = $parts !== [] ? implode(', ', $parts) : 'required fields';
 
             return self::entry(
                 code: 'missing_info',
-                labelEn: 'Missing candidate info: '.$pretty,
-                labelDe: 'Fehlende Bewerberdaten: '.$pretty,
+                labelEn: 'Need: '.$pretty,
+                labelDe: 'Benötigt: '.$pretty,
                 severity: 'hard',
-                needsHelp: false,
+                needsHelp: true,
             );
         }
 
@@ -132,6 +133,13 @@ final class ModeBFailureCatalog
                 'block',
                 true,
             ),
+            BlockEvent::KIND_MISSING_INFO => self::entry(
+                'missing_info',
+                'Need: candidate profile fields — open profile, fill, then retry',
+                'Benötigt: Bewerberprofil-Felder — Profil öffnen, ausfüllen, dann erneut versuchen',
+                'block',
+                true,
+            ),
             'soft_signup_failed' => self::entry(
                 'soft_signup_failed',
                 'Automatic account signup failed',
@@ -155,8 +163,29 @@ final class ModeBFailureCatalog
             ),
             'missing_company_apply_url' => self::entry(
                 'missing_company_apply_url',
+                'No company apply page available',
+                'Keine Firmen-Bewerbungsseite verfügbar',
+                'hard',
+                false,
+            ),
+            'board_only_apply_url' => self::entry(
+                'board_only_apply_url',
                 'No company apply page — board-only link',
                 'Keine Firmen-Bewerbungsseite — nur Board-Link',
+                'hard',
+                false,
+            ),
+            'homepage_only_apply_url' => self::entry(
+                'homepage_only_apply_url',
+                'No company apply page — homepage only',
+                'Keine Firmen-Bewerbungsseite — nur Startseite',
+                'hard',
+                false,
+            ),
+            'weak_company_apply_url' => self::entry(
+                'weak_company_apply_url',
+                'No company apply page — saved URL is too weak',
+                'Keine Firmen-Bewerbungsseite — gespeicherte URL ist zu schwach',
                 'hard',
                 false,
             ),
@@ -248,6 +277,41 @@ final class ModeBFailureCatalog
                 'worker_timeout',
                 'Company browser worker timed out — no response (will retry)',
                 'Firmen-Browser-Worker Zeitüberschreitung — keine Antwort (Retry)',
+                'warn',
+                false,
+            ),
+            'captcha_solver_retryable' => self::entry(
+                'captcha_solver_retryable',
+                'Captcha solver had a temporary issue (will retry)',
+                'Captcha-Solver hatte ein temporäres Problem (Retry)',
+                'warn',
+                false,
+            ),
+            'captcha_solver_timeout' => self::entry(
+                'captcha_solver_timeout',
+                'Captcha solver timed out (will retry)',
+                'Captcha-Solver Zeitüberschreitung (Retry)',
+                'warn',
+                false,
+            ),
+            'captcha_solver_unavailable' => self::entry(
+                'captcha_solver_unavailable',
+                'Captcha solver service unavailable (will retry)',
+                'Captcha-Solver-Dienst nicht verfügbar (Retry)',
+                'warn',
+                false,
+            ),
+            'captcha_solver_http_error' => self::entry(
+                'captcha_solver_http_error',
+                'Captcha solver HTTP error (will retry)',
+                'Captcha-Solver HTTP-Fehler (Retry)',
+                'warn',
+                false,
+            ),
+            'captcha_solver_invalid_response' => self::entry(
+                'captcha_solver_invalid_response',
+                'Captcha solver returned an invalid response (will retry)',
+                'Captcha-Solver lieferte eine ungültige Antwort (Retry)',
                 'warn',
                 false,
             ),

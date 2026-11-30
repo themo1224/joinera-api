@@ -134,6 +134,51 @@ class StaffQueueSelectedMatchesTest extends TestCase
             ->assertJsonPath('code', 'match_not_proposed');
     }
 
+    public function test_queue_selected_rejects_board_only_apply_url(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('arbeitsagentur.de')->create([
+            'url' => 'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/1',
+            'apply_url' => 'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/1',
+        ]);
+        $match = CandidateListingMatch::factory()->for($candidate)->for($listing)->proposed()->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/queue-selected', [
+                'userId' => $candidate->id,
+                'matchIds' => [$match->id],
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('message', 'Only matches with an off-board company apply URL can be queued.');
+
+        $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);
+        $this->assertSame(0, Application::query()->count());
+    }
+
+    public function test_queue_selected_rejects_bare_company_homepage(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('arbeitsagentur.de')->create([
+            'url' => 'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/2',
+            'apply_url' => 'https://www.sbh-nordost.de/',
+        ]);
+        $match = CandidateListingMatch::factory()->for($candidate)->for($listing)->proposed()->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/queue-selected', [
+                'userId' => $candidate->id,
+                'matchIds' => [$match->id],
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('message', 'Only matches with a direct company apply page can be queued - homepage-only links are not enough.');
+
+        $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);
+    }
+
     public function test_queue_selected_rejects_other_users_matches(): void
     {
         $staff = User::factory()->staff()->create();

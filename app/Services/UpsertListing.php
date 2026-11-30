@@ -35,7 +35,7 @@ class UpsertListing
         $title = trim((string) ($payload['title'] ?? ''));
         $company = trim((string) ($payload['company'] ?? ''));
         $city = trim((string) ($payload['city'] ?? ''));
-        $url = trim((string) ($payload['url'] ?? ''));
+        $url = $this->normalizeUrl(trim((string) ($payload['url'] ?? '')));
 
         if ($title === '' || $company === '' || $city === '' || $url === '') {
             throw new ListingDroppedException('Listing is missing required fields.');
@@ -44,12 +44,14 @@ class UpsertListing
         $externalId = $payload['external_id'] ?? null;
         $externalId = is_string($externalId) && $externalId !== '' ? $externalId : null;
         $fingerprint = $this->fingerprint($title, $company, $city, $url);
-        $category = $payload['category'] ?? null;
-        $category = is_string($category) && $category !== '' ? $category : null;
-        $applyUrl = $this->nullableString($payload, 'apply_url');
+        $category = $this->nullablePlainText($payload, 'category');
+        $applyUrl = ApplyUrlPreference::sanitizeStoredApplyUrl(
+            $source,
+            $this->nullableNormalizedUrl($payload, 'apply_url'),
+        );
         $description = $this->nullableString($payload, 'description');
-        $languageRequirement = $this->nullableString($payload, 'language_requirement');
-        $educationRequirement = $this->nullableString($payload, 'education_requirement');
+        $languageRequirement = $this->nullablePlainText($payload, 'language_requirement');
+        $educationRequirement = $this->nullablePlainText($payload, 'education_requirement');
         $country = $this->nullableCountry($payload);
         $postedAt = $this->nullablePostedAt($payload);
 
@@ -58,6 +60,11 @@ class UpsertListing
 
         if ($existing !== null) {
             $existing->last_seen_at = $now;
+
+            $sanitizedExisting = ApplyUrlPreference::sanitizeStoredApplyUrl($source, $existing->apply_url);
+            if ($existing->apply_url !== $sanitizedExisting) {
+                $existing->apply_url = $sanitizedExisting;
+            }
 
             if (ApplyUrlPreference::shouldUpgradeApplyUrl($source, $existing->apply_url, $applyUrl)) {
                 $existing->apply_url = $applyUrl;
@@ -149,6 +156,35 @@ class UpsertListing
     /**
      * @param  array<string, mixed>  $payload
      */
+    private function nullableNormalizedUrl(array $payload, string $key): ?string
+    {
+        $value = $this->nullableString($payload, $key);
+
+        return $value === null ? null : $this->normalizeUrl($value);
+    }
+
+    /**
+     * Strip HTML from short metadata fields (BA ausbildung HTML blobs).
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function nullablePlainText(array $payload, string $key): ?string
+    {
+        $value = $this->nullableString($payload, $key);
+        if ($value === null) {
+            return null;
+        }
+
+        $plain = html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $plain = preg_replace('/\s+/u', ' ', $plain) ?? $plain;
+        $plain = trim($plain);
+
+        return $plain !== '' ? $plain : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
     private function nullableCountry(array $payload): ?string
     {
         if (! array_key_exists('country', $payload) || $payload['country'] === null || $payload['country'] === '') {
@@ -194,5 +230,28 @@ class UpsertListing
             ->where('source', $source)
             ->where('fingerprint', $fingerprint)
             ->first();
+    }
+
+    private function normalizeUrl(string $value): string
+    {
+        $value = trim($value);
+
+        if ($value === '') {
+            return '';
+        }
+
+        if (preg_match('#^[a-z][a-z0-9+.-]*://#i', $value) === 1) {
+            return $value;
+        }
+
+        if (str_starts_with($value, '//')) {
+            return 'https:'.$value;
+        }
+
+        if (preg_match('/^(?:www\.)?[a-z0-9.-]+\.[a-z]{2,}(?:[\/:?#]|$)/iu', $value) === 1) {
+            return 'https://'.$value;
+        }
+
+        return $value;
     }
 }

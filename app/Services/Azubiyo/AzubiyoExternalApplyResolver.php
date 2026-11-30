@@ -19,8 +19,10 @@ class AzubiyoExternalApplyResolver
 
     public function resolve(?string $applyUrl): ?string
     {
-        if ($applyUrl === null || trim($applyUrl) === '') {
-            return $applyUrl;
+        $applyUrl = ApplyUrlPreference::normalizeHttpUrl($applyUrl);
+
+        if ($applyUrl === null) {
+            return null;
         }
 
         $resolved = $applyUrl;
@@ -30,25 +32,25 @@ class AzubiyoExternalApplyResolver
 
             // Easy-Apply / email / post stay on-board; only the external exit path.
             if (preg_match('#/bewerben/?$#i', $path) !== 1) {
-                return $applyUrl;
+                return null;
             }
 
             try {
                 $html = $this->http->get($applyUrl);
             } catch (\Throwable) {
-                return $applyUrl;
+                return null;
             }
 
             $companyUrl = $this->extractInterstitialCompanyUrl($html);
 
             if ($companyUrl === null || ApplyUrlPreference::isBoardHost('azubiyo', $companyUrl)) {
-                return $applyUrl;
+                return null;
             }
 
             $resolved = $companyUrl;
         }
 
-        return $this->maybeUnwrapTrackingUrl($resolved);
+        return ApplyUrlPreference::sanitizeStoredApplyUrl('azubiyo', $this->maybeUnwrapTrackingUrl($resolved));
     }
 
     /**
@@ -151,7 +153,7 @@ class AzubiyoExternalApplyResolver
         if (
             $resolved === null
             || $resolved === $current
-            || ApplyUrlPreference::isBoardHost('azubiyo', $resolved)
+            || ! ApplyUrlPreference::isUsableCompanyApplyUrl('azubiyo', $resolved)
         ) {
             return $target;
         }

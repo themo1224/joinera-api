@@ -129,6 +129,24 @@ class IntakeTest extends TestCase
         $this->assertSame('https://www.azubiyo.de/stellenanzeigen/upgrade-1/', $listing->url);
     }
 
+    public function test_upsert_listing_normalizes_bare_company_apply_url_to_https(): void
+    {
+        $result = $this->app->make(UpsertListing::class)->handle('arbeitsagentur.de', [
+            'external_id' => 'normalize-1',
+            'kind' => 'job',
+            'title' => 'Fachinformatiker',
+            'company' => 'Firma GmbH',
+            'city' => 'Berlin',
+            'url' => 'https://www.arbeitsagentur.de/jobsuche/stelle/normalize-1',
+            'apply_url' => 'www.temperso.de/jobs/apply',
+            'country' => 'DE',
+        ]);
+
+        $this->assertNotNull($result);
+        $this->assertTrue($result['created']);
+        $this->assertSame('https://www.temperso.de/jobs/apply', $result['listing']->fresh()?->apply_url);
+    }
+
     public function test_same_external_id_on_second_run_updates_last_seen_at_only(): void
     {
         Event::fake([ListingCreated::class]);

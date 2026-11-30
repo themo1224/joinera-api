@@ -17,6 +17,8 @@ class ApplyUrlPreference
         'arbeitsagentur.de' => ['arbeitsagentur.de'],
     ];
 
+    private const APPLY_PATH_HINT_RE = '/(apply|application|bewerb|karriere|career|jobs?|vacanc|stelle|jobdetail|applicationmethods)/i';
+
     public static function isBoardHost(string $source, string $url): bool
     {
         $host = self::hostOf($url);
@@ -43,11 +45,114 @@ class ApplyUrlPreference
      */
     public static function applyTarget(string $source, ?string $url): string
     {
-        if ($url === null || trim($url) === '') {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null) {
             return 'missing';
         }
 
-        return self::isBoardHost($source, $url) ? 'board' : 'company';
+        return self::isBoardHost($source, $normalized) ? 'board' : 'company';
+    }
+
+    /**
+     * True when Mode B can open a real company apply form (not board Easy-Apply, not a bare homepage).
+     */
+    public static function isUsableCompanyApplyUrl(string $source, ?string $url): bool
+    {
+        return self::companyApplyUrlIssue($source, $url) === null;
+    }
+
+    public static function companyApplyUrlIssue(string $source, ?string $url): ?string
+    {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null) {
+            return 'missing_company_apply_url';
+        }
+
+        if (self::isBoardHost($source, $normalized)) {
+            return 'board_only_apply_url';
+        }
+
+        if (self::isBareHomepage($normalized)) {
+            return 'homepage_only_apply_url';
+        }
+
+        if (self::isWeakCompanyRoot($normalized)) {
+            return 'weak_company_apply_url';
+        }
+
+        return null;
+    }
+
+    /**
+     * Company marketing homepage with no form path (e.g. https://www.employer.de/).
+     */
+    public static function isBareHomepage(?string $url): bool
+    {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null) {
+            return false;
+        }
+
+        $path = parse_url($normalized, PHP_URL_PATH);
+
+        if (! is_string($path) || $path === '') {
+            return true;
+        }
+
+        return rtrim($path, '/') === '';
+    }
+
+    public static function isWeakCompanyRoot(?string $url): bool
+    {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null || self::isBareHomepage($normalized)) {
+            return false;
+        }
+
+        $path = (string) (parse_url($normalized, PHP_URL_PATH) ?: '');
+        $query = (string) (parse_url($normalized, PHP_URL_QUERY) ?: '');
+        $segments = array_values(array_filter(explode('/', trim($path, '/')), static fn (string $s): bool => $s !== ''));
+
+        if (count($segments) > 1) {
+            return false;
+        }
+
+        return preg_match(self::APPLY_PATH_HINT_RE, $path.'?'.$query) !== 1;
+    }
+
+    /**
+     * Prefer listing.apply_url, else listing.url — same rule Claim / Mode B use.
+     */
+    public static function listingApplyUrl(?string $applyUrl, ?string $listingUrl): ?string
+    {
+        foreach ([$applyUrl, $listingUrl] as $candidate) {
+            if (! is_string($candidate)) {
+                continue;
+            }
+
+            $trimmed = trim($candidate);
+
+            if ($trimmed !== '') {
+                return $trimmed;
+            }
+        }
+
+        return null;
+    }
+
+    public static function sanitizeStoredApplyUrl(string $source, ?string $url): ?string
+    {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null) {
+            return null;
+        }
+
+        return self::isUsableCompanyApplyUrl($source, $normalized) ? $normalized : null;
     }
 
     /**
@@ -81,20 +186,63 @@ class ApplyUrlPreference
         return $normalized[0] ?? null;
     }
 
+    public static function preferStrongCompanyApplyUrl(string $source, ?string ...$candidates): ?string
+    {
+        foreach ($candidates as $candidate) {
+            $normalized = self::sanitizeStoredApplyUrl($source, $candidate);
+
+            if ($normalized !== null) {
+                return $normalized;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * True when incoming should replace existing: null/empty existing, or board existing + company incoming.
      */
     public static function shouldUpgradeApplyUrl(string $source, ?string $existing, ?string $incoming): bool
     {
-        if ($incoming === null || trim($incoming) === '') {
+        $incoming = self::sanitizeStoredApplyUrl($source, $incoming);
+
+        if ($incoming === null) {
             return false;
         }
 
-        if ($existing === null || trim($existing) === '') {
+        $existing = self::normalizeHttpUrl($existing);
+
+        if ($existing === null) {
             return true;
         }
 
-        return self::isBoardHost($source, $existing) && ! self::isBoardHost($source, $incoming);
+        if (! self::isUsableCompanyApplyUrl($source, $existing)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    public static function normalizeHttpUrl(?string $url): ?string
+    {
+        if ($url === null || trim($url) === '') {
+            return null;
+        }
+
+        $trimmed = trim($url);
+        $parts = parse_url($trimmed);
+
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+
+        $scheme = strtolower((string) $parts['scheme']);
+
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return null;
+        }
+
+        return $trimmed;
     }
 
     private static function hostOf(string $url): ?string

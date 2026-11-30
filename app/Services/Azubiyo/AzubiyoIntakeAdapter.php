@@ -158,7 +158,7 @@ class AzubiyoIntakeAdapter implements SiteIntakeAdapter
 
         $html = $this->http->get($url);
 
-        if ($this->isExpiredDetailHtml($html)) {
+        if ($this->isExpiredDetailHtml($html, $listItem)) {
             throw new ListingDroppedException('Azubiyo listing is no longer available.');
         }
 
@@ -166,8 +166,8 @@ class AzubiyoIntakeAdapter implements SiteIntakeAdapter
         [$dom, $xpath] = $this->loadDom($html);
 
         $title = $this->nonEmptyString($jobPosting['title'] ?? null)
-            ?? $this->firstText($xpath, $dom, '//h1')
-            ?? $this->nonEmptyString($listItem['title'] ?? null);
+            ?? $this->nonEmptyString($listItem['title'] ?? null)
+            ?? $this->firstText($xpath, $dom, '//h1');
 
         $company = $this->nonEmptyString(data_get($jobPosting, 'hiringOrganization.name'))
             ?? $this->firstText($xpath, $dom, '//*[@data-azy-company]')
@@ -464,16 +464,42 @@ class AzubiyoIntakeAdapter implements SiteIntakeAdapter
      * Azubiyo keeps expired postings reachable with “nicht mehr verfügbar”
      * copy while /bewerben/ still embeds a dead company URL.
      */
-    private function isExpiredDetailHtml(string $html): bool
+    /**
+     * Azubiyo search/detail page can include a generic "not available" fallback
+     * banner while still rendering a live selected job in the right detail pane.
+     *
+     * @param  array<string, mixed>  $listItem
+     */
+    private function isExpiredDetailHtml(string $html, array $listItem): bool
     {
         if ($html === '') {
             return false;
         }
 
-        return preg_match(
+        $hasUnavailableCopy = preg_match(
             '/(?:aufgerufene\s+)?Stelle(?:nanzeige)?\s+ist\s+leider\s+nicht(?:\s+oder\s+nicht\s+mehr|\s+mehr)\s+verf/iu',
             $html,
         ) === 1;
+
+        if (! $hasUnavailableCopy) {
+            return false;
+        }
+
+        $externalId = strtolower(trim((string) ($listItem['external_id'] ?? '')));
+
+        if ($externalId !== '') {
+            $upper = strtoupper($externalId);
+
+            if (str_contains($html, "setJobChiffre('{$upper}')")) {
+                return false;
+            }
+
+            if (preg_match('#/stellenanzeigen/'.preg_quote($upper, '#').'/bewerben/#', $html) === 1) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function extractApplyUrl(DOMXPath $xpath, DOMDocument $dom, string $listingUrl): ?string

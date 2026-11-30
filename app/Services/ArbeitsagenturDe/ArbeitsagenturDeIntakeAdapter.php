@@ -328,11 +328,10 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
         $description = $this->nonEmptyString($json['stellenangebotsBeschreibung'] ?? null)
             ?? $this->nonEmptyString($json['stellenbeschreibung'] ?? null);
 
-        $applyUrl = ApplyUrlPreference::preferApplyUrl(
+        $applyUrl = ApplyUrlPreference::preferStrongCompanyApplyUrl(
             'arbeitsagentur.de',
             $this->nonEmptyString($json['externeUrl'] ?? null),
             $this->nonEmptyString($json['allianzpartnerUrl'] ?? null),
-            $url,
         );
 
         $postedAt = $this->nonEmptyString($json['datumErsteVeroeffentlichung'] ?? null)
@@ -389,10 +388,9 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
             $homepageUrl = str_starts_with($homepage, 'http') ? $homepage : 'https://'.$homepage;
         }
 
-        $applyUrl = ApplyUrlPreference::preferApplyUrl(
+        $applyUrl = ApplyUrlPreference::preferStrongCompanyApplyUrl(
             'arbeitsagentur.de',
             $homepageUrl,
-            $url,
         );
 
         return [

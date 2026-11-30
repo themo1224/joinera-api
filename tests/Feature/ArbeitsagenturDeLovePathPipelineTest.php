@@ -160,7 +160,7 @@ class ArbeitsagenturDeLovePathPipelineTest extends TestCase
             'country' => 'DE',
             'city' => 'Berlin',
             'url' => 'https://www.arbeitsagentur.de/jobsuche/stelle/love-path',
-            'apply_url' => 'https://www.arbeitsagentur.de/jobsuche/stelle/love-path',
+            'apply_url' => 'https://karriere.firma.example.test/ba-love-path/apply',
             'education_requirement' => null,
             'language_requirement' => null,
         ]);

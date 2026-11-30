@@ -177,4 +177,48 @@ class StaffForceQueueMatchTest extends TestCase
             ->assertJsonPath('match.forceQueuedBy', $admin->id)
             ->assertJsonPath('application.status', 'queued');
     }
+
+    public function test_force_queue_rejects_board_only_apply_url_with_specific_message(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('arbeitsagentur.de')->create([
+            'url' => 'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/1',
+            'apply_url' => null,
+        ]);
+
+        $match = CandidateListingMatch::factory()
+            ->for($candidate)
+            ->for($listing)
+            ->hardSkip()
+            ->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('message', 'Only matches with an off-board company apply URL can be queued.');
+    }
+
+    public function test_force_queue_rejects_homepage_only_apply_url_with_specific_message(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('arbeitsagentur.de')->create([
+            'url' => 'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/2',
+            'apply_url' => 'https://www.sbh-nordost.de/',
+        ]);
+
+        $match = CandidateListingMatch::factory()
+            ->for($candidate)
+            ->for($listing)
+            ->hardSkip()
+            ->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('message', 'Only matches with a direct company apply page can be queued - homepage-only links are not enough.');
+    }
 }

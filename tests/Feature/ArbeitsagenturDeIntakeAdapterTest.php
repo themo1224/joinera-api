@@ -235,11 +235,28 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
         $this->assertSame('Musteranbieter', $detail['company']);
         $this->assertSame('67071 Ludwigshafen am Rhein', $detail['city']);
         $this->assertSame($row['url'], $detail['url']);
-        $this->assertStringStartsWith('https://', $detail['apply_url'] ?? '');
+        $this->assertNull($detail['apply_url']);
         $this->assertNotSame('', $detail['description'] ?? '');
         $this->assertNotNull($detail['education_requirement']);
         $this->assertSame('DE', $detail['country']);
         $this->assertArrayNotHasKey('session_id', $detail);
+    }
+
+    public function test_parse_detail_ausbildung_downgrades_homepage_only_apply_url_to_null(): void
+    {
+        $fake = new FakeArbeitsagenturDeHttpClient;
+        $adapter = new ArbeitsagenturDeIntakeAdapter($fake);
+
+        $detail = $adapter->parseDetail([
+            'external_id' => '17885',
+            'url' => 'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/17885',
+            'title' => 'Physiotherapeut/in',
+            'company' => 'Musteranbieter',
+            'city' => '67071 Ludwigshafen am Rhein',
+            'kind' => 'ausbildung',
+        ]);
+
+        $this->assertNull($detail['apply_url']);
     }
 
     public function test_parse_detail_education_requirement_null_when_absent(): void

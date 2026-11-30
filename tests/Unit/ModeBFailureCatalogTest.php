@@ -27,7 +27,10 @@ class ModeBFailureCatalogTest extends TestCase
         return [
             'captcha' => ['captcha', 'Captcha'],
             'login_wall' => ['login_wall', 'account login'],
-            'missing_company_apply_url' => ['missing_company_apply_url', 'board-only'],
+            'missing_company_apply_url' => ['missing_company_apply_url', 'No company apply page'],
+            'board_only_apply_url' => ['board_only_apply_url', 'board-only'],
+            'homepage_only_apply_url' => ['homepage_only_apply_url', 'homepage only'],
+            'weak_company_apply_url' => ['weak_company_apply_url', 'too weak'],
             'apply_url_not_found' => ['apply_url_not_found', 'not found'],
             'profile_incomplete' => ['profile_incomplete', 'missing required apply'],
             'mailbox_not_ready' => ['mailbox_not_ready', 'GMX apply mailbox'],
@@ -35,6 +38,11 @@ class ModeBFailureCatalogTest extends TestCase
             'empty_document_upload' => ['empty_document_upload', 'empty on a present form slot'],
             'missing_artifacts' => ['missing_artifacts', 'CV or cover letter'],
             'worker_timeout' => ['worker_timeout', 'browser worker timed out'],
+            'captcha_solver_retryable' => ['captcha_solver_retryable', 'Captcha solver'],
+            'captcha_solver_timeout' => ['captcha_solver_timeout', 'solver timed out'],
+            'captcha_solver_unavailable' => ['captcha_solver_unavailable', 'service unavailable'],
+            'captcha_solver_http_error' => ['captcha_solver_http_error', 'HTTP error'],
+            'captcha_solver_invalid_response' => ['captcha_solver_invalid_response', 'invalid response'],
             'softgarden_personal_incomplete' => ['softgarden_personal_incomplete', 'personal step incomplete'],
             'softgarden_cv_not_ready' => ['softgarden_cv_not_ready', 'CV not accepted'],
             'softgarden_waiting_letzten' => ['softgarden_waiting_letzten', 'next-step CTA'],
@@ -49,8 +57,19 @@ class ModeBFailureCatalogTest extends TestCase
         );
 
         $this->assertSame('missing_info', $mapped['code']);
-        $this->assertStringContainsString('Telefon|Zeugnis', $mapped['labelEn']);
-        $this->assertFalse($mapped['needsHelp']);
+        $this->assertStringStartsWith('Need:', $mapped['labelEn']);
+        $this->assertStringContainsString('Telefon', $mapped['labelEn']);
+        $this->assertStringContainsString('Zeugnis', $mapped['labelEn']);
+        $this->assertTrue($mapped['needsHelp']);
+    }
+
+    public function test_missing_info_block_kind_needs_help(): void
+    {
+        $mapped = ModeBFailureCatalog::forBlockKind('missing_info');
+
+        $this->assertSame('missing_info', $mapped['code']);
+        $this->assertTrue($mapped['needsHelp']);
+        $this->assertSame('block', $mapped['severity']);
     }
 
     public function test_block_kinds_need_help(): void

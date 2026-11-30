@@ -5,9 +5,11 @@ namespace App\Services;
 use App\Enums\MatchStatus;
 use App\Exceptions\ApplyCapExceededException;
 use App\Exceptions\MatchNotSkippedException;
+use App\Exceptions\MissingCompanyApplyUrlException;
 use App\Models\Application;
 use App\Models\CandidateListingMatch;
 use App\Models\User;
+use App\Support\ApplyUrlPreference;
 use RuntimeException;
 
 class ForceQueueCandidateListingMatch
@@ -42,6 +44,24 @@ class ForceQueueCandidateListingMatch
 
         if ($applyCap['remaining'] < 1) {
             throw new ApplyCapExceededException($applyCap);
+        }
+
+        $match->loadMissing('listing');
+        $listing = $match->listing;
+
+        if ($listing === null) {
+            throw new MissingCompanyApplyUrlException;
+        }
+
+        $url = ApplyUrlPreference::listingApplyUrl(
+            is_string($listing->apply_url) ? $listing->apply_url : null,
+            is_string($listing->url) ? $listing->url : null,
+        );
+
+        $reason = ApplyUrlPreference::companyApplyUrlIssue((string) $listing->source, $url);
+
+        if ($reason !== null) {
+            throw new MissingCompanyApplyUrlException($reason, $reason);
         }
 
         $match->status = MatchStatus::Queued;

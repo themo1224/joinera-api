@@ -44,6 +44,44 @@ class ApplyUrlPreferenceTest extends TestCase
         $this->assertSame('missing', ApplyUrlPreference::applyTarget('azubiyo', '  '));
     }
 
+    public function test_usable_company_apply_url_rejects_board_and_bare_homepage(): void
+    {
+        $this->assertTrue(ApplyUrlPreference::isUsableCompanyApplyUrl(
+            'azubiyo',
+            'https://karriere.firma.example.test/jobs/1/apply',
+        ));
+        $this->assertTrue(ApplyUrlPreference::isUsableCompanyApplyUrl(
+            'ausbildung.de',
+            'https://dpdhlgroup.avature.net/de_DE/jobs/ApplicationMethods?jobId=1',
+        ));
+
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl(
+            'azubiyo',
+            'https://www.azubiyo.de/stellen/1/bewerben',
+        ));
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl(
+            'arbeitsagentur.de',
+            'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/1',
+        ));
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl(
+            'arbeitsagentur.de',
+            'https://www.sbh-nordost.de/',
+        ));
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl(
+            'arbeitsagentur.de',
+            'https://www.sbh-nordost.de',
+        ));
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl(
+            'arbeitsagentur.de',
+            'https://www.sbh-nordost.de/de',
+        ));
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl('azubiyo', null));
+        $this->assertTrue(ApplyUrlPreference::isBareHomepage('https://www.employer.de/'));
+        $this->assertFalse(ApplyUrlPreference::isBareHomepage('https://www.employer.de/jobs/1'));
+        $this->assertTrue(ApplyUrlPreference::isWeakCompanyRoot('https://www.sbh-nordost.de/de'));
+        $this->assertFalse(ApplyUrlPreference::isWeakCompanyRoot('https://www.sbh-nordost.de/karriere'));
+    }
+
     public function test_prefer_apply_url_picks_company_over_board(): void
     {
         $chosen = ApplyUrlPreference::preferApplyUrl(
@@ -71,6 +109,26 @@ class ApplyUrlPreferenceTest extends TestCase
         $this->assertNull(ApplyUrlPreference::preferApplyUrl('azubiyo', null, '', '  '));
     }
 
+    public function test_prefer_strong_company_apply_url_returns_only_real_company_targets(): void
+    {
+        $this->assertSame(
+            'https://karriere.firma.example.test/bewerben',
+            ApplyUrlPreference::preferStrongCompanyApplyUrl(
+                'azubiyo',
+                'https://www.azubiyo.de/stellen/1/bewerben',
+                'https://firma.example.test/',
+                'https://karriere.firma.example.test/bewerben',
+            ),
+        );
+
+        $this->assertNull(ApplyUrlPreference::preferStrongCompanyApplyUrl(
+            'arbeitsagentur.de',
+            'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/1',
+            'https://firma.example.test/',
+            'https://firma.example.test/de',
+        ));
+    }
+
     public function test_should_upgrade_from_null_or_board_to_company(): void
     {
         $this->assertTrue(ApplyUrlPreference::shouldUpgradeApplyUrl(
@@ -96,5 +154,31 @@ class ApplyUrlPreferenceTest extends TestCase
             'https://www.azubiyo.de/stellen/1/bewerben',
             null,
         ));
+
+        $this->assertFalse(ApplyUrlPreference::shouldUpgradeApplyUrl(
+            'arbeitsagentur.de',
+            'https://firma.example.test/karriere',
+            'https://firma.example.test/',
+        ));
+    }
+
+    public function test_company_apply_url_issue_is_specific(): void
+    {
+        $this->assertSame('missing_company_apply_url', ApplyUrlPreference::companyApplyUrlIssue('azubiyo', null));
+        $this->assertSame(
+            'board_only_apply_url',
+            ApplyUrlPreference::companyApplyUrlIssue('azubiyo', 'https://www.azubiyo.de/stellen/1/bewerben'),
+        );
+        $this->assertSame(
+            'homepage_only_apply_url',
+            ApplyUrlPreference::companyApplyUrlIssue('arbeitsagentur.de', 'https://firma.example.test/'),
+        );
+        $this->assertSame(
+            'weak_company_apply_url',
+            ApplyUrlPreference::companyApplyUrlIssue('arbeitsagentur.de', 'https://firma.example.test/de'),
+        );
+        $this->assertNull(
+            ApplyUrlPreference::companyApplyUrlIssue('arbeitsagentur.de', 'https://firma.example.test/jobs/apply'),
+        );
     }
 }

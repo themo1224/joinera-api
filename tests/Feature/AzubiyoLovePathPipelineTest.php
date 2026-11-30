@@ -162,7 +162,7 @@ class AzubiyoLovePathPipelineTest extends TestCase
             'country' => 'DE',
             'city' => 'Berlin',
             'url' => 'https://www.azubiyo.de/stellen/love-path',
-            'apply_url' => 'https://www.azubiyo.de/stellen/love-path/bewerben',
+            'apply_url' => 'https://karriere.firma.example.test/love-path/apply',
             'education_requirement' => null,
             'language_requirement' => null,
         ]);

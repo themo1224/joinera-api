@@ -266,6 +266,27 @@ class AzubiyoIntakeAdapterTest extends TestCase
         );
     }
 
+    public function test_parse_detail_without_resolved_company_apply_url_returns_null_apply_url(): void
+    {
+        $listingUrl = 'https://www.azubiyo.de/stellenanzeigen/ausbildung-kaufmann_beispiel_83c77e3c/';
+        $fake = (new FakeAzubiyoHttpClient)->withPathOverrides([
+            '83c77e3c' => 'detail_board_bewerben_only.html',
+            '/bewerben' => 'search_page_1.html',
+        ]);
+        $adapter = new AzubiyoIntakeAdapter($fake);
+
+        $detail = $adapter->parseDetail([
+            'external_id' => '83c77e3c',
+            'url' => $listingUrl,
+            'title' => 'Ausbildung Kaufmann (m/w/d)',
+            'company' => 'Beispiel GmbH',
+            'city' => '20095 Hamburg',
+            'kind' => 'ausbildung',
+        ]);
+
+        $this->assertNull($detail['apply_url']);
+    }
+
     public function test_parse_detail_drops_expired_board_listing(): void
     {
         $listingUrl = 'https://www.azubiyo.de/stellenanzeigen/ausbildung-kaufmann-im-einzelhandel-092026-m-w-d_lidl_2914d28b/';

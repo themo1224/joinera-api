@@ -83,6 +83,13 @@ class ClaimApplyingApplication
             if ($target === 'company') {
                 $application->loadMissing('listing');
                 $probeUrl = $application->listing?->apply_url ?: $application->listing?->url;
+                $source = (string) ($application->site ?: $application->listing?->source);
+
+                $reason = ApplyUrlPreference::companyApplyUrlIssue($source, is_string($probeUrl) ? $probeUrl : null);
+                if ($reason !== null) {
+                    return $this->finalizeHardFail($application, $reason);
+                }
+
                 if (app(ProbeCompanyApplyUrl::class)->isDead(is_string($probeUrl) ? $probeUrl : null)) {
                     return $this->finalizeHardFail($application, 'apply_url_not_found');
                 }

@@ -83,6 +83,9 @@ class ModeBCandidatePack
      * @return array{
      *     name: string|null,
      *     apply_email: string|null,
+     *     phone: string|null,
+     *     salutation: string,
+     *     job_source: string,
      *     date_of_birth: string|null,
      *     city: list<mixed>,
      *     province: list<mixed>,
@@ -111,6 +114,7 @@ class ModeBCandidatePack
             // GMX apply mailbox only — never User.email / personal login.
             'apply_email' => self::gmxApplyEmail($mailbox),
             // Optional until profile.phone ships; Softgarden/ATS often require Telefon.
+            // Milestone 3: Staff may also put Telefon / PLZ in About for contactFromFreeText.
             'phone' => self::nullableString($profile?->getAttribute('phone') ?? null)
                 ?? self::nullableString(config('joinera.mode_b.fallback_phone')),
             'salutation' => self::nullableString($profile?->getAttribute('salutation') ?? null) ?? 'Herr',

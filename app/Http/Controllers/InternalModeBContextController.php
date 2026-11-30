@@ -8,6 +8,7 @@ use App\Models\Application;
 use App\Models\DocArtifact;
 use App\Models\ProfileDocumentAsset;
 use App\Models\SiteIdentity;
+use App\Services\Apply\BuildModeBResumePayload;
 use App\Support\ApplyUrlPreference;
 use App\Support\ModeBCandidatePack;
 use Illuminate\Http\JsonResponse;
@@ -63,7 +64,10 @@ class InternalModeBContextController extends Controller
         $source = (string) ($application->site ?: $application->listing?->source ?: '');
         $applyTarget = ApplyUrlPreference::applyTarget($source, $applyUrl);
 
-        return response()->json([
+        // Plan 42 — optional mid-flow / confirm_only seed for worker retries.
+        $resume = app(BuildModeBResumePayload::class)->forApplication($application);
+
+        $payload = [
             'user_id' => (int) $application->user_id,
             'site_id' => (string) $application->site,
             'application_id' => (int) $application->id,
@@ -80,7 +84,13 @@ class InternalModeBContextController extends Controller
                 'language_cert' => $this->profileDocMeta($application, DocumentAssetKind::LanguageCert, $prefix),
                 'education_cert' => $this->profileDocMeta($application, DocumentAssetKind::EducationCert, $prefix),
             ],
-        ]);
+        ];
+
+        if ($resume !== null) {
+            $payload['resume'] = $resume;
+        }
+
+        return response()->json($payload);
     }
 
     public function artifact(Application $application, string $kind): StreamedResponse|JsonResponse

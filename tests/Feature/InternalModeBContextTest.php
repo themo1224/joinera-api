@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\ApplyAttemptKind;
 use App\Enums\DocArtifactKind;
 use App\Enums\DocumentAssetKind;
 use App\Models\Application;
+use App\Models\ApplyAttempt;
 use App\Models\DocArtifact;
 use App\Models\Listing;
 use App\Models\MailboxIdentity;
@@ -80,10 +82,15 @@ class InternalModeBContextTest extends TestCase
             'Sehr geehrte Damen und Herren — Anschreiben für diese Stelle.',
             $response->json('candidate.cover_letter'),
         );
-        $this->assertIsArray($response->json('candidate.skills'));
+        // Milestone 3 — Staff About / optional fields must reach the worker for form-match reuse.
+        $this->assertSame('Motiviert und zuverlässig.', $response->json('candidate.about'));
+        $this->assertSame('Aufenthaltstitel vorhanden', $response->json('candidate.work_residence_note'));
+        $this->assertSame('MFA', $response->json('candidate.preferred_occupation'));
+        $this->assertSame(['MS Office'], $response->json('candidate.skills'));
         $this->assertSame(['Deutsch'], $response->json('candidate.languages'));
         $this->assertArrayNotHasKey('password', $response->json('candidate'));
         $this->assertArrayNotHasKey('email', $response->json('candidate'));
+        $this->assertArrayNotHasKey('resume', $response->json());
         $this->assertNotSame('ada.login@example.test', $response->json('candidate.apply_email'));
         $json = $response->json();
         $this->assertStringNotContainsString('secret-mailbox-password', json_encode($json) ?: '');
@@ -100,6 +107,84 @@ class InternalModeBContextTest extends TestCase
         $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
             ->get('/api/v1/internal/mode-b/applications/'.$application->id.'/artifacts/passport')
             ->assertOk();
+    }
+
+    public function test_includes_mid_flow_resume_from_prior_retryable_attempt(): void
+    {
+        $application = $this->makeApplicationWithArtifacts();
+
+        $attempt = ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'stuck_next_no_progress',
+            'form_plan' => [
+                'answers_all' => [
+                    [
+                        'field_id' => 'vorname',
+                        'status' => 'mapped',
+                        'value' => 'Ada',
+                        'source' => 'candidate.name.first',
+                    ],
+                ],
+                'steps' => [
+                    ['step' => 1, 'action' => 'next', 'url' => 'https://karriere.firma.example.test/step1'],
+                ],
+            ],
+        ]);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->getJson('/api/v1/internal/mode-b/applications/'.$application->id)
+            ->assertOk()
+            ->assertJsonPath('resume.mode', 'mid_flow')
+            ->assertJsonPath('resume.from_attempt_id', $attempt->id)
+            ->assertJsonPath('resume.answers_all.0.field_id', 'vorname')
+            ->assertJsonPath('resume.submit_clicked', false);
+    }
+
+    public function test_includes_confirm_only_resume_after_absenden_without_thank_you(): void
+    {
+        $application = $this->makeApplicationWithArtifacts();
+
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'confirmation_not_found',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'answers_all' => [],
+                'steps' => [
+                    ['step' => 1, 'action' => 'final_submit', 'url' => 'https://karriere.firma.example.test/apply'],
+                ],
+            ],
+        ]);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->getJson('/api/v1/internal/mode-b/applications/'.$application->id)
+            ->assertOk()
+            ->assertJsonPath('resume.mode', 'confirm_only')
+            ->assertJsonPath('resume.submit_clicked', true);
+    }
+
+    public function test_omits_resume_for_missing_info_prior(): void
+    {
+        $application = $this->makeApplicationWithArtifacts();
+
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::HardFail,
+            'stop_reason' => 'missing_info:Telefon',
+            'form_plan' => [
+                'answers_all' => [
+                    ['field_id' => 'vorname', 'status' => 'mapped', 'value' => 'Ada'],
+                ],
+            ],
+        ]);
+
+        $response = $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->getJson('/api/v1/internal/mode-b/applications/'.$application->id)
+            ->assertOk();
+
+        $this->assertArrayNotHasKey('resume', $response->json());
     }
 
     public function test_candidate_pack_is_sparse_when_profile_and_mailbox_missing(): void

@@ -25,6 +25,11 @@ class ListMatchesRequest extends FormRequest
                 MatchStatus::Skipped->value,
             ])],
             'userId' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'source' => ['sometimes', 'nullable', 'string', Rule::in([
+                'ausbildung.de',
+                'azubiyo',
+                'arbeitsagentur.de',
+            ])],
             'page' => ['sometimes', 'integer', 'min:1'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ];

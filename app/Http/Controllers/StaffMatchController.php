@@ -7,6 +7,7 @@ use App\Enums\Role;
 use App\Exceptions\ApplyCapExceededException;
 use App\Exceptions\MatchNotProposedException;
 use App\Exceptions\MatchNotSkippedException;
+use App\Exceptions\MissingCompanyApplyUrlException;
 use App\Http\Requests\ListMatchesRequest;
 use App\Http\Requests\QueueSelectedMatchesRequest;
 use App\Models\CandidateListingMatch;
@@ -49,6 +50,11 @@ class StaffMatchController extends Controller
         if ($request->filled('userId')) {
             $userId = (int) $request->integer('userId');
             $query->where('user_id', $userId);
+        }
+
+        if ($request->filled('source')) {
+            $source = $request->string('source')->toString();
+            $query->whereHas('listing', fn ($q) => $q->where('source', $source));
         }
 
         $total = (clone $query)->count();
@@ -98,6 +104,11 @@ class StaffMatchController extends Controller
                 'message' => $exception->getMessage(),
                 'applyCap' => $exception->applyCap,
             ], 409);
+        } catch (MissingCompanyApplyUrlException $exception) {
+            return response()->json([
+                'code' => 'missing_company_apply_url',
+                'message' => $this->missingCompanyApplyUrlMessage($exception->reason()),
+            ], 422);
         } catch (MatchNotProposedException) {
             return response()->json([
                 'code' => 'match_not_proposed',
@@ -150,6 +161,11 @@ class StaffMatchController extends Controller
                 'message' => $exception->getMessage(),
                 'applyCap' => $exception->applyCap,
             ], 409);
+        } catch (MissingCompanyApplyUrlException $exception) {
+            return response()->json([
+                'code' => 'missing_company_apply_url',
+                'message' => $this->missingCompanyApplyUrlMessage($exception->reason()),
+            ], 422);
         } catch (MatchNotSkippedException) {
             return response()->json([
                 'code' => 'match_not_skipped',
@@ -162,5 +178,15 @@ class StaffMatchController extends Controller
             'application' => $this->buildMatchOpsItem->applicationPayload($result['application']),
             'applyCap' => $result['applyCap'] ?? null,
         ]);
+    }
+
+    private function missingCompanyApplyUrlMessage(string $reason): string
+    {
+        return match ($reason) {
+            'board_only_apply_url' => 'Only matches with an off-board company apply URL can be queued.',
+            'homepage_only_apply_url' => 'Only matches with a direct company apply page can be queued - homepage-only links are not enough.',
+            'weak_company_apply_url' => 'Only matches with a direct company apply page can be queued - the saved company URL is too weak.',
+            default => 'Only matches with a real company apply URL can be queued.',
+        };
     }
 }

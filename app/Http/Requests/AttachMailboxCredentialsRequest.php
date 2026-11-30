@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Rules\StrongPortalPasswordRule;
 use Illuminate\Foundation\Http\FormRequest;
 
 class AttachMailboxCredentialsRequest extends FormRequest
@@ -18,7 +19,7 @@ class AttachMailboxCredentialsRequest extends FormRequest
     {
         return [
             'address' => ['required', 'string', 'email', 'max:255'],
-            'password' => ['required', 'string', 'min:1', 'max:255'],
+            'password' => ['required', 'string', 'max:255', new StrongPortalPasswordRule],
         ];
     }
 }

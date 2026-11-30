@@ -21,7 +21,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'anna@example.com',
-                'secret' => 'secret-password',
+                'secret' => 'SecretPass1!',
             ])
             ->assertStatus(409)
             ->assertJsonPath('code', 'sites_unconfigured');
@@ -39,7 +39,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'anna@example.com',
-                'secret' => 'secret-password',
+                'secret' => 'SecretPass1!',
             ])
             ->assertCreated()
             ->assertJsonPath('site', 'stepstone')
@@ -60,7 +60,7 @@ class SiteIdentityTest extends TestCase
 
         $row = SiteIdentity::query()->first();
         $this->assertNotNull($row);
-        $this->assertSame('secret-password', $row->secret);
+        $this->assertSame('SecretPass1!', $row->secret);
         $this->assertNotSame('secret-password', $row->getRawOriginal('secret'));
     }
 
@@ -75,7 +75,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'shared@example.com',
-                'secret' => 'one',
+                'secret' => 'SecretOne1!',
             ])
             ->assertCreated();
 
@@ -83,7 +83,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'shared@example.com',
-                'secret' => 'two',
+                'secret' => 'SecretTwo1!',
             ])
             ->assertCreated();
 
@@ -100,7 +100,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'indeed',
                 'site_login' => 'anna@example.com',
-                'secret' => 'secret-password',
+                'secret' => 'SecretPass1!',
             ])
             ->assertStatus(422)
             ->assertJsonPath('code', 'unknown_site');
@@ -119,7 +119,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'owner@example.com',
-                'secret' => 'secret-password',
+                'secret' => 'SecretPass1!',
             ])
             ->assertCreated();
 
@@ -144,7 +144,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'anna@example.com',
-                'secret' => 'first-secret',
+                'secret' => 'FirstSecret1!',
             ])
             ->assertCreated();
 
@@ -152,7 +152,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'anna@example.com',
-                'secret' => 'second-secret',
+                'secret' => 'SecondSecret1!',
             ])
             ->assertOk()
             ->assertJsonPath('site', 'stepstone')
@@ -162,7 +162,7 @@ class SiteIdentityTest extends TestCase
 
         $row = SiteIdentity::query()->where('user_id', $user->id)->first();
         $this->assertNotNull($row);
-        $this->assertSame('second-secret', $row->secret);
+        $this->assertSame('SecondSecret1!', $row->secret);
         $this->assertNotSame('second-secret', $row->getRawOriginal('secret'));
     }
 
@@ -177,7 +177,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/site-identities', [
                 'site' => 'stepstone',
                 'site_login' => 'anna@example.com',
-                'secret' => 'secret-password',
+                'secret' => 'SecretPass1!',
             ])
             ->assertCreated();
 
@@ -203,7 +203,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/users/'.$applicant->id.'/site-identities', [
                 'site' => 'azubiyo',
                 'site_login' => 'staff-try@example.com',
-                'secret' => 'nope',
+                'secret' => 'NopePass1!!',
             ])
             ->assertForbidden();
 
@@ -211,7 +211,7 @@ class SiteIdentityTest extends TestCase
             ->postJson('/api/v1/users/'.$applicant->id.'/site-identities', [
                 'site' => 'azubiyo',
                 'site_login' => 'anna@example.com',
-                'secret' => 'secret-password',
+                'secret' => 'SecretPass1!',
             ])
             ->assertCreated()
             ->assertJsonPath('site', 'azubiyo')
@@ -223,6 +223,24 @@ class SiteIdentityTest extends TestCase
             'site' => 'azubiyo',
             'site_login' => 'anna@example.com',
         ]);
+    }
+
+    public function test_store_rejects_weak_secret(): void
+    {
+        $this->configureSites(['azubiyo']);
+
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/site-identities', [
+                'site' => 'azubiyo',
+                'site_login' => 'anna@example.com',
+                'secret' => 'weak',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['secret']);
+
+        $this->assertDatabaseCount('site_identities', 0);
     }
 
     /**

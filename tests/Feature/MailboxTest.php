@@ -9,6 +9,7 @@ use App\Jobs\SyncGmxMailboxJob;
 use App\Models\AdminAlert;
 use App\Models\MailboxIdentity;
 use App\Models\MailboxMessage;
+use App\Models\SiteIdentity;
 use App\Models\User;
 use App\Services\FakeMailboxInboundSync;
 use App\Services\FakeMailboxOutboundMailer;
@@ -45,7 +46,7 @@ class MailboxTest extends TestCase
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/mailbox', [
                 'address' => 'anna@gmx.de',
-                'password' => 'secret',
+                'password' => 'Secret1!!x',
             ])
             ->assertStatus(422)
             ->assertJsonPath('code', 'mailbox_self_provision_disabled');
@@ -61,7 +62,7 @@ class MailboxTest extends TestCase
         $response = $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna.schmidt@gmx.de',
-                'password' => 'gmx-secret-pass',
+                'password' => 'GmxSecret1!',
             ])
             ->assertOk()
             ->assertJsonPath('address', 'anna.schmidt@gmx.de')
@@ -74,8 +75,80 @@ class MailboxTest extends TestCase
 
         $mailbox = MailboxIdentity::query()->where('user_id', $candidate->id)->first();
         $this->assertNotNull($mailbox);
-        $this->assertSame('gmx-secret-pass', $mailbox->password);
+        $this->assertSame('GmxSecret1!', $mailbox->password);
         $this->assertSame(MailboxState::Ready, $mailbox->state);
+
+        $sites = config('joinera.sites.v1', []);
+        $this->assertNotEmpty($sites);
+        foreach ($sites as $site) {
+            $this->assertDatabaseHas('site_identities', [
+                'user_id' => $candidate->id,
+                'site' => $site,
+                'site_login' => 'anna.schmidt@gmx.de',
+            ]);
+            $identity = SiteIdentity::query()
+                ->where('user_id', $candidate->id)
+                ->where('site', $site)
+                ->first();
+            $this->assertNotNull($identity);
+            $this->assertSame('GmxSecret1!', $identity->secret);
+        }
+    }
+
+    public function test_attach_rejects_weak_password(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $candidate = User::factory()->create();
+
+        $this->actingAs($admin, 'sanctum')
+            ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
+                'address' => 'anna@gmx.de',
+                'password' => 'weak',
+            ])
+            ->assertStatus(422);
+
+        $this->assertDatabaseCount('mailbox_identities', 0);
+        $this->assertDatabaseCount('site_identities', 0);
+    }
+
+    public function test_attach_does_not_overwrite_custom_site_login(): void
+    {
+        config(['joinera.sites.v1' => ['azubiyo', 'ausbildung.de']]);
+
+        $admin = User::factory()->admin()->create();
+        $candidate = User::factory()->create();
+
+        SiteIdentity::query()->create([
+            'user_id' => $candidate->id,
+            'site' => 'azubiyo',
+            'site_login' => 'custom@example.com',
+            'secret' => 'CustomPass1!',
+            'state' => 'healthy',
+            'paused' => false,
+        ]);
+
+        $this->actingAs($admin, 'sanctum')
+            ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
+                'address' => 'anna@gmx.de',
+                'password' => 'GmxSecret1!',
+            ])
+            ->assertOk();
+
+        $azubiyo = SiteIdentity::query()
+            ->where('user_id', $candidate->id)
+            ->where('site', 'azubiyo')
+            ->first();
+        $this->assertNotNull($azubiyo);
+        $this->assertSame('custom@example.com', $azubiyo->site_login);
+        $this->assertSame('CustomPass1!', $azubiyo->secret);
+
+        $ausbildung = SiteIdentity::query()
+            ->where('user_id', $candidate->id)
+            ->where('site', 'ausbildung.de')
+            ->first();
+        $this->assertNotNull($ausbildung);
+        $this->assertSame('anna@gmx.de', $ausbildung->site_login);
+        $this->assertSame('GmxSecret1!', $ausbildung->secret);
     }
 
     public function test_attach_auth_failure_sets_failed_and_returns_422(): void
@@ -88,7 +161,7 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna.schmidt@gmx.de',
-                'password' => 'bad-password',
+                'password' => 'BadPass1!!x',
             ])
             ->assertStatus(422)
             ->assertJsonPath('code', 'gmx_auth_failed')
@@ -111,7 +184,7 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna.schmidt@gmx.de',
-                'password' => 'still-bad',
+                'password' => 'StillBad1!x',
             ])
             ->assertStatus(422)
             ->assertJsonPath('code', 'gmx_auth_failed');
@@ -130,7 +203,7 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna@gmail.com',
-                'password' => 'secret',
+                'password' => 'Secret1!!x',
             ])
             ->assertStatus(422)
             ->assertJsonPath('code', 'invalid_gmx_address');
@@ -152,7 +225,7 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$second->id.'/mailbox/credentials', [
                 'address' => 'shared@gmx.de',
-                'password' => 'secret',
+                'password' => 'Secret1!!x',
             ])
             ->assertStatus(409)
             ->assertJsonPath('code', 'mailbox_taken');
@@ -166,7 +239,7 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna@gmx.net',
-                'password' => 'first-pass',
+                'password' => 'FirstPass1!',
             ])
             ->assertOk()
             ->assertJsonPath('domain', 'gmx.net');
@@ -174,14 +247,14 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna@gmx.net',
-                'password' => 'second-pass',
+                'password' => 'SecondPass1!',
             ])
             ->assertOk()
             ->assertJsonPath('state', 'ready');
 
         $mailbox = $candidate->fresh()->mailboxIdentity;
         $this->assertNotNull($mailbox);
-        $this->assertSame('second-pass', $mailbox->password);
+        $this->assertSame('SecondPass1!', $mailbox->password);
         $this->assertSame(1, MailboxIdentity::query()->where('user_id', $candidate->id)->count());
     }
 
@@ -193,7 +266,7 @@ class MailboxTest extends TestCase
         $this->actingAs($staff, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna@gmx.de',
-                'password' => 'secret',
+                'password' => 'Secret1!!x',
             ])
             ->assertForbidden();
     }
@@ -344,14 +417,14 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$first->id.'/mailbox/credentials', [
                 'address' => 'one@gmx.de',
-                'password' => 'secret1',
+                'password' => 'Secret1!!a',
             ])
             ->assertOk();
 
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$second->id.'/mailbox/credentials', [
                 'address' => 'two@gmx.de',
-                'password' => 'secret2',
+                'password' => 'Secret2!!b',
             ])
             ->assertOk()
             ->assertJsonPath('domain', 'gmx.de');
@@ -422,7 +495,7 @@ class MailboxTest extends TestCase
         $this->actingAs($admin, 'sanctum')
             ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
                 'address' => 'anna@gmx.de',
-                'password' => 'secret',
+                'password' => 'Secret1!!x',
             ])
             ->assertOk();
 

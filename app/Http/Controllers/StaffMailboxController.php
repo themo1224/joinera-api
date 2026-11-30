@@ -68,7 +68,21 @@ class StaffMailboxController extends Controller
                 'code' => 'mailbox_provider_unset',
                 'message' => 'The mailbox mode is not configured.',
             ], 409);
-        } catch (MailboxAddressRejectedException) {
+        } catch (MailboxAddressRejectedException $exception) {
+            if ($exception->getMessage() === 'password_weak') {
+                return response()->json([
+                    'code' => 'password_weak',
+                    'message' => 'Password must be at least 10 characters and include a letter, a number, and a special character.',
+                ], 422);
+            }
+
+            if ($exception->getMessage() === 'password_required') {
+                return response()->json([
+                    'code' => 'validation_failed',
+                    'message' => 'GMX address and password are required.',
+                ], 422);
+            }
+
             return response()->json([
                 'code' => 'invalid_gmx_address',
                 'message' => 'That GMX address is not allowed.',

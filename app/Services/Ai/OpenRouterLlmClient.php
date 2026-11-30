@@ -23,7 +23,12 @@ class OpenRouterLlmClient implements LlmClient
             );
         }
 
-        $model = trim((string) config('joinera.ai.openrouter.model', 'openrouter/free'));
+        $overrideModel = isset($options['model']) && is_string($options['model'])
+            ? trim($options['model'])
+            : '';
+        $model = $overrideModel !== ''
+            ? $overrideModel
+            : trim((string) config('joinera.ai.openrouter.model', 'openrouter/free'));
 
         if ($model === '') {
             throw new LlmRequestException('OPENROUTER_MODEL is not configured.');
@@ -34,7 +39,8 @@ class OpenRouterLlmClient implements LlmClient
             'messages' => $messages,
         ];
 
-        $fallbacks = config('joinera.ai.openrouter.fallback_models', []);
+        // Per-call model override skips global fallbacks (form-map wants a dedicated strong model).
+        $fallbacks = $overrideModel !== '' ? [] : config('joinera.ai.openrouter.fallback_models', []);
         if (is_array($fallbacks) && $fallbacks !== []) {
             $payload['models'] = array_values(array_filter(
                 $fallbacks,

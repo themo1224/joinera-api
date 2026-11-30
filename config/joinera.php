@@ -142,9 +142,19 @@ return [
             'enabled' => filter_var(env('JOINERA_MODE_B_AI_STEP_NAV', true), FILTER_VALIDATE_BOOLEAN),
             'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_STEP_NAV_MIN_CONFIDENCE', 0.6))),
             'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_STEP_NAV_TIMEOUT', 15)),
-            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_STEP_NAV_MAX_TOKENS', 200)),
+            // Plan 41 — fuller page_text/a11y context.
+            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_STEP_NAV_MAX_TOKENS', 400)),
             // P1 cache TTL (seconds); unused in P0 but reserved.
             'cache_ttl_seconds' => max(0, (int) env('JOINERA_MODE_B_AI_STEP_NAV_CACHE_TTL', 604800)),
+        ],
+        // Plan 40 — AI form-map (label → candidate value). Prefer a stronger model than step-nav.
+        'ai_form_map' => [
+            'enabled' => filter_var(env('JOINERA_MODE_B_AI_FORM_MAP', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_FORM_MAP_MIN_CONFIDENCE', 0.7))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_FORM_MAP_TIMEOUT', 30)),
+            'max_tokens' => max(128, (int) env('JOINERA_MODE_B_AI_FORM_MAP_MAX_TOKENS', 1200)),
+            // Empty = driver default (OPENROUTER_MODEL / GEMINI_MODEL). Set e.g. openai/gpt-4o-mini.
+            'model' => trim((string) env('JOINERA_MODE_B_AI_FORM_MAP_MODEL', '')),
         ],
     ],
     // P0-13 preparing_docs: cover (+ CV when category differs) via LlmClient + PdfRenderer.

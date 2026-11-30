@@ -5,6 +5,7 @@ use App\Http\Controllers\ApplyLimitsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\IdentityReadinessController;
 use App\Http\Controllers\InternalModeBContextController;
+use App\Http\Controllers\InternalModeBFormMapController;
 use App\Http\Controllers\InternalModeBStepNavController;
 use App\Http\Controllers\ListingImportController;
 use App\Http\Controllers\StaffListingController;
@@ -40,6 +41,7 @@ Route::prefix('v1')->group(function () {
         Route::get('applications/{application}/artifacts/{kind}', [InternalModeBContextController::class, 'artifact'])
             ->whereIn('kind', ['cv', 'cover', 'passport', 'language_cert', 'education_cert']);
         Route::post('step-nav', InternalModeBStepNavController::class);
+        Route::post('form-map', InternalModeBFormMapController::class);
     });
 
     Route::middleware('auth:sanctum')->group(function () {

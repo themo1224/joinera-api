@@ -135,6 +135,46 @@ class OpenRouterLlmClientTest extends TestCase
         });
     }
 
+    public function test_open_router_chat_honors_per_call_model_override(): void
+    {
+        config([
+            'joinera.ai.openrouter.api_key' => 'test-key',
+            'joinera.ai.openrouter.base_url' => 'https://openrouter.ai/api/v1',
+            'joinera.ai.openrouter.model' => 'openrouter/free',
+            'joinera.ai.openrouter.fallback_models' => [
+                'meta-llama/llama-3.2-3b-instruct:free',
+            ],
+            'joinera.ai.openrouter.timeout' => 10,
+        ]);
+
+        Http::fake([
+            'openrouter.ai/api/v1/chat/completions' => Http::response([
+                'id' => 'gen-override',
+                'model' => 'openai/gpt-4o-mini',
+                'choices' => [
+                    [
+                        'finish_reason' => 'stop',
+                        'message' => ['role' => 'assistant', 'content' => '{}'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        app(OpenRouterLlmClient::class)->chat([
+            ['role' => 'user', 'content' => 'map fields'],
+        ], [
+            'model' => 'openai/gpt-4o-mini',
+            'temperature' => 0,
+        ]);
+
+        Http::assertSent(function ($request): bool {
+            $data = $request->data();
+
+            return ($data['model'] ?? null) === 'openai/gpt-4o-mini'
+                && ! array_key_exists('models', $data);
+        });
+    }
+
     public function test_open_router_chat_throws_on_http_error(): void
     {
         config([

@@ -27,7 +27,10 @@ class GeminiLlmClient implements LlmClient
             );
         }
 
-        $models = $this->modelCandidates();
+        $overrideModel = isset($options['model']) && is_string($options['model'])
+            ? trim($options['model'])
+            : '';
+        $models = $this->modelCandidates($overrideModel !== '' ? $overrideModel : null);
         if ($models === []) {
             throw new LlmRequestException('GEMINI_MODEL is not configured.');
         }
@@ -126,9 +129,13 @@ class GeminiLlmClient implements LlmClient
     /**
      * @return list<string>
      */
-    private function modelCandidates(): array
+    private function modelCandidates(?string $overridePrimary = null): array
     {
-        $primary = trim((string) config('joinera.ai.gemini.model', 'gemini-3-flash-preview'));
+        $primary = trim((string) ($overridePrimary ?? config('joinera.ai.gemini.model', 'gemini-3-flash-preview')));
+        // Per-call override: use that model only (no fallbacks).
+        if ($overridePrimary !== null && $overridePrimary !== '') {
+            return $primary !== '' ? [$primary] : [];
+        }
         $fallbacks = config('joinera.ai.gemini.fallback_models', []);
         $models = [];
         if ($primary !== '') {

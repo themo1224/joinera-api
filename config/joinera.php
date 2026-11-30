@@ -51,6 +51,12 @@ return [
                 'search_url' => env('JOINERA_AZUBIYO_SEARCH_URL', 'https://www.azubiyo.de/stellenmarkt/'),
                 'base_url' => env('JOINERA_AZUBIYO_BASE_URL', 'https://www.azubiyo.de'),
                 'max_pages' => max(1, (int) env('JOINERA_AZUBIYO_MAX_PAGES', 5)),
+                'http_timeout' => max(5, (int) env('JOINERA_AZUBIYO_HTTP_TIMEOUT', 60)),
+                'http_connect_timeout' => max(5, (int) env('JOINERA_AZUBIYO_HTTP_CONNECT_TIMEOUT', 20)),
+                'http_retries' => max(1, (int) env('JOINERA_AZUBIYO_HTTP_RETRIES', 3)),
+                'http_proxy' => env('JOINERA_AZUBIYO_HTTP_PROXY', env('HTTP_PROXY')),
+                'https_proxy' => env('JOINERA_AZUBIYO_HTTPS_PROXY', env('HTTPS_PROXY', env('HTTP_PROXY'))),
+                'no_proxy' => env('JOINERA_AZUBIYO_NO_PROXY', env('NO_PROXY')),
                 // live | fake — testing env always uses Fake in AppServiceProvider.
                 'http' => env('JOINERA_AZUBIYO_HTTP', 'live'),
             ],
@@ -68,6 +74,12 @@ return [
                     'https://www.arbeitsagentur.de',
                 ),
                 'max_pages' => max(1, (int) env('JOINERA_ARBEITSAGENTUR_DE_MAX_PAGES', 5)),
+                'http_timeout' => max(5, (int) env('JOINERA_ARBEITSAGENTUR_DE_HTTP_TIMEOUT', 60)),
+                'http_connect_timeout' => max(5, (int) env('JOINERA_ARBEITSAGENTUR_DE_HTTP_CONNECT_TIMEOUT', 20)),
+                'http_retries' => max(1, (int) env('JOINERA_ARBEITSAGENTUR_DE_HTTP_RETRIES', 3)),
+                'http_proxy' => env('JOINERA_ARBEITSAGENTUR_DE_HTTP_PROXY', env('HTTP_PROXY')),
+                'https_proxy' => env('JOINERA_ARBEITSAGENTUR_DE_HTTPS_PROXY', env('HTTPS_PROXY', env('HTTP_PROXY'))),
+                'no_proxy' => env('JOINERA_ARBEITSAGENTUR_DE_NO_PROXY', env('NO_PROXY')),
                 // live | fake — testing env always uses Fake in AppServiceProvider.
                 'http' => env('JOINERA_ARBEITSAGENTUR_DE_HTTP', 'live'),
                 // Public clientIds (X-API-Key); not Candidate credentials.

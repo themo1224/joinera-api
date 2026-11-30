@@ -6,6 +6,7 @@ use App\Enums\MailboxMessageDirection;
 use App\Enums\MailboxState;
 use App\Enums\Role;
 use App\Jobs\SyncGmxMailboxJob;
+use App\Models\AdminAlert;
 use App\Models\MailboxIdentity;
 use App\Models\MailboxMessage;
 use App\Models\User;
@@ -100,6 +101,25 @@ class MailboxTest extends TestCase
             'state' => MailboxState::Failed->value,
             'last_sync_error' => 'gmx_auth_failed',
         ]);
+
+        $this->assertSame(
+            1,
+            AdminAlert::query()->where('kind', AdminAlert::KIND_MAILBOX_DISCONNECTED)->count(),
+        );
+
+        // Retry with same auth failure must not create a duplicate alert.
+        $this->actingAs($admin, 'sanctum')
+            ->putJson('/api/v1/users/'.$candidate->id.'/mailbox/credentials', [
+                'address' => 'anna.schmidt@gmx.de',
+                'password' => 'still-bad',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'gmx_auth_failed');
+
+        $this->assertSame(
+            1,
+            AdminAlert::query()->where('kind', AdminAlert::KIND_MAILBOX_DISCONNECTED)->count(),
+        );
     }
 
     public function test_attach_rejects_non_gmx_host(): void
@@ -293,20 +313,26 @@ class MailboxTest extends TestCase
             'body_text' => 'Congrats',
         ];
 
+        $recordAlert = $this->app->make(\App\Services\RecordMailboxDisconnectedAlert::class);
+
         $this->fakeInbound->queueInbound('anna@gmx.de', $payload);
-        (new SyncGmxMailboxJob($mailbox->id))->handle($this->fakeInbound);
+        (new SyncGmxMailboxJob($mailbox->id))->handle($this->fakeInbound, $recordAlert);
         $this->assertSame(1, MailboxMessage::query()->where('mailbox_identity_id', $mailbox->id)->count());
 
         $this->fakeInbound->queueInbound('anna@gmx.de', $payload);
-        (new SyncGmxMailboxJob($mailbox->id))->handle($this->fakeInbound);
+        (new SyncGmxMailboxJob($mailbox->id))->handle($this->fakeInbound, $recordAlert);
         $this->assertSame(1, MailboxMessage::query()->where('mailbox_identity_id', $mailbox->id)->count());
 
         $this->fakeInbound->failAuth();
-        (new SyncGmxMailboxJob($mailbox->id))->handle($this->fakeInbound);
+        (new SyncGmxMailboxJob($mailbox->id))->handle($this->fakeInbound, $recordAlert);
 
         $mailbox->refresh();
         $this->assertSame(MailboxState::Failed, $mailbox->state);
         $this->assertSame('gmx_auth_failed', $mailbox->last_sync_error);
+        $this->assertSame(
+            1,
+            AdminAlert::query()->where('kind', AdminAlert::KIND_MAILBOX_DISCONNECTED)->count(),
+        );
     }
 
     public function test_two_candidates_may_share_gmx_de_domain_but_not_address(): void

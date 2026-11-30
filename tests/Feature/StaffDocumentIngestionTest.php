@@ -73,6 +73,23 @@ class StaffDocumentIngestionTest extends TestCase
             ->assertJsonPath('date_of_birth', '1989-02-08');
     }
 
+    public function test_staff_cannot_patch_future_date_of_birth(): void
+    {
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User]);
+        $candidate->ensureProfile();
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson("/api/v1/users/{$candidate->id}/profile", [
+                'date_of_birth' => now()->toDateString(),
+                'industry' => ['IT'],
+                'language' => 'de',
+                'desired_path' => 'job',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['date_of_birth']);
+    }
+
     public function test_analyze_documents_requires_all_four_slots(): void
     {
         $staff = User::factory()->create(['role' => Role::Staff]);

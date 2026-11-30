@@ -14,7 +14,9 @@ use App\Models\ProfileDocumentAsset;
 use App\Models\User;
 use App\Services\Ai\AiReadiness;
 use App\Services\Documents\IdentityMismatchGuard;
+use App\Services\Documents\Parsers\PassportMrzParser;
 use App\Support\CvParseResult;
+use App\Support\DateOfBirthPlausibility;
 use App\Support\Documents\DocumentIngestionResult;
 use App\Support\MergeProfileLanguages;
 use Illuminate\Support\Facades\Storage;
@@ -23,10 +25,14 @@ class AnalyzeApplicantDocumentsWithAi
 {
     private const MAX_BYTES_PER_FILE = 8 * 1024 * 1024;
 
+    /** Identity keys where passport (and MRZ) must beat earlier slots such as CV. */
+    private const IDENTITY_KEYS = ['suggested_name', 'name', 'date_of_birth'];
+
     public function __construct(
         private readonly LlmClient $llm,
         private readonly IdentityMismatchGuard $identityGuard,
         private readonly AiReadiness $aiReadiness,
+        private readonly PassportMrzParser $mrzParser = new PassportMrzParser,
     ) {
     }
 
@@ -62,18 +68,21 @@ class AnalyzeApplicantDocumentsWithAi
             );
         }
 
-        // One PDF per OpenRouter request — a 4-file base64 payload often drops the TCP connection.
+        // Passport last so identity merge can overwrite CV hallucinations.
         $slots = [
             ['label' => 'cv', 'disk' => $cv->disk, 'path' => $cv->path, 'mime' => $cv->mime, 'name' => $cv->original_name],
-            ['label' => 'passport', 'disk' => $passport->disk, 'path' => $passport->path, 'mime' => $passport->mime, 'name' => $passport->original_name],
             ['label' => 'language_cert', 'disk' => $language->disk, 'path' => $language->path, 'mime' => $language->mime, 'name' => $language->original_name],
             ['label' => 'education_cert', 'disk' => $education->disk, 'path' => $education->path, 'mime' => $education->mime, 'name' => $education->original_name],
+            ['label' => 'passport', 'disk' => $passport->disk, 'path' => $passport->path, 'mime' => $passport->mime, 'name' => $passport->original_name],
         ];
 
-        $merged = [];
+        /** @var array<string, array<string, mixed>> $slotFields */
+        $slotFields = [];
         $models = [];
         $failures = 0;
         $lastFailure = null;
+        $passportMrz = [];
+        $dobSource = null;
 
         $slotIndex = 0;
         foreach ($slots as $slot) {
@@ -92,7 +101,18 @@ class AnalyzeApplicantDocumentsWithAi
                     mime: $slot['mime'],
                     originalName: $slot['name'],
                 );
-                $merged = $this->mergeFields($merged, $part['fields']);
+                $fields = $part['fields'];
+
+                if ($slot['label'] === 'passport') {
+                    $mrzApplied = $this->applyPassportMrz($fields);
+                    $fields = $mrzApplied['fields'];
+                    $passportMrz = $mrzApplied['mrz'] ?? [];
+                    if (($mrzApplied['dob_from_mrz'] ?? false) === true) {
+                        $dobSource = 'mrz';
+                    }
+                }
+
+                $slotFields[$slot['label']] = $fields;
                 $models[] = $part['model'];
             } catch (LlmRequestException $e) {
                 $failures++;
@@ -100,7 +120,7 @@ class AnalyzeApplicantDocumentsWithAi
             }
         }
 
-        if ($merged === [] && $failures > 0) {
+        if ($slotFields === [] && $failures > 0) {
             $detail = $lastFailure?->getMessage() ?: 'unknown AI error';
             throw new LlmRequestException(
                 'AI could not analyze the documents: '.$detail,
@@ -109,13 +129,48 @@ class AnalyzeApplicantDocumentsWithAi
             );
         }
 
+        $merged = [];
+        foreach (['cv', 'language_cert', 'education_cert', 'passport'] as $label) {
+            if (! isset($slotFields[$label])) {
+                continue;
+            }
+            $merged = $this->mergeFields($merged, $slotFields[$label], $label);
+            if ($label === 'passport' && $this->stringField($slotFields[$label], 'date_of_birth') !== null && $dobSource === null) {
+                $dobSource = 'passport';
+            }
+        }
+
+        if ($dobSource === null && $this->stringField($merged, 'date_of_birth') !== null) {
+            $dobSource = $this->inferDobSource($slotFields);
+        }
+
+        $fieldFlags = [];
+        $dateOfBirth = $this->stringField($merged, 'date_of_birth');
+        $dobFlag = DateOfBirthPlausibility::evaluate($dateOfBirth);
+        if ($dobFlag !== null) {
+            $fieldFlags[] = [
+                'field' => 'date_of_birth',
+                'code' => $dobFlag,
+                'value' => $dateOfBirth,
+                'message' => DateOfBirthPlausibility::messageFor($dobFlag),
+                'source' => $dobSource,
+            ];
+            unset($merged['date_of_birth']);
+            $dateOfBirth = null;
+            $dobSource = null;
+        }
+
         $suggestedName = $this->stringField($merged, 'suggested_name')
             ?? $this->stringField($merged, 'name');
-        $dateOfBirth = $this->stringField($merged, 'date_of_birth');
         $detectedNames = $suggestedName !== null ? [$suggestedName] : [];
+        if (! empty($passportMrz['full_name']) && is_string($passportMrz['full_name'])) {
+            $detectedNames[] = $passportMrz['full_name'];
+        }
 
         $guard = $this->identityGuard->evaluate((string) $user->name, $detectedNames);
         $blocked = ! $guard['ok'];
+
+        $slotDetections = $this->summarizeSlotDetections($slotFields);
 
         $ingestion = new DocumentIngestionResult(
             preferredOccupation: $this->stringField($merged, 'preferred_occupation'),
@@ -129,14 +184,18 @@ class AnalyzeApplicantDocumentsWithAi
             drivingLicenses: $this->stringListField($merged, 'driving_licenses'),
             suggestedName: $suggestedName,
             dateOfBirth: $dateOfBirth,
-            detectedNames: $detectedNames,
+            detectedNames: array_values(array_unique($detectedNames)),
             identityGuard: $guard,
+            passport: $passportMrz,
             autoApplyBlocked: $blocked,
             meta: [
                 'ai_status' => 'ran',
                 'ai_model' => $models[0] ?? null,
                 'ai_slot_failures' => $failures,
                 'source' => 'openrouter_pdf_per_slot',
+                'dob_source' => $dobSource,
+                'slot_detections' => $slotDetections,
+                'field_flags' => $fieldFlags,
             ],
         );
 
@@ -190,6 +249,10 @@ class AnalyzeApplicantDocumentsWithAi
             ];
         }
 
+        $mrzHint = $slotLabel === 'passport'
+            ? ' If a passport MRZ (machine-readable zone) is visible, include mrz_text with the raw MRZ lines exactly.'
+            : '';
+
         $chat = $this->llm->chat([
             [
                 'role' => 'system',
@@ -204,10 +267,10 @@ class AnalyzeApplicantDocumentsWithAi
                             ."Document slot: {$slotLabel}\n"
                             .'Extract Joinera profile fields from this document. Return ONLY compact JSON with keys among: '
                             .'suggested_name, date_of_birth, preferred_occupation, about, education, education_entries, '
-                            .'experiences, skills, languages, driving_licenses, desired_path. '
+                            .'experiences, skills, languages, driving_licenses, desired_path, mrz_text. '
                             .'Use ISO date YYYY-MM-DD for date_of_birth. Use CEFR A1-C2 or native for languages[].level. '
                             .'Do not invent names, employers, degrees, languages, or dates not supported by the document. '
-                            .'Leave keys out rather than guessing.',
+                            .'Leave keys out rather than guessing.'.$mrzHint,
                     ],
                     $filePart,
                 ],
@@ -221,17 +284,58 @@ class AnalyzeApplicantDocumentsWithAi
     }
 
     /**
+     * @param  array<string, mixed>  $fields
+     * @return array{fields: array<string, mixed>, mrz: array<string, mixed>, dob_from_mrz: bool}
+     */
+    private function applyPassportMrz(array $fields): array
+    {
+        $chunks = [];
+        $mrzText = $this->stringField($fields, 'mrz_text');
+        if ($mrzText !== null) {
+            $chunks[] = $mrzText;
+        }
+        foreach ($fields as $value) {
+            if (is_string($value) && trim($value) !== '') {
+                $chunks[] = $value;
+            }
+        }
+
+        $mrz = $this->mrzParser->parseFromText(implode("\n", $chunks));
+        if ($mrz === null) {
+            return ['fields' => $fields, 'mrz' => [], 'dob_from_mrz' => false];
+        }
+
+        $dobFromMrz = false;
+        if (! empty($mrz['date_of_birth']) && is_string($mrz['date_of_birth'])) {
+            $fields['date_of_birth'] = $mrz['date_of_birth'];
+            $dobFromMrz = true;
+        }
+        if (! empty($mrz['full_name']) && is_string($mrz['full_name'])) {
+            $fields['suggested_name'] = $mrz['full_name'];
+        }
+
+        return ['fields' => $fields, 'mrz' => $mrz, 'dob_from_mrz' => $dobFromMrz];
+    }
+
+    /**
      * @param  array<string, mixed>  $base
      * @param  array<string, mixed>  $incoming
      * @return array<string, mixed>
      */
-    private function mergeFields(array $base, array $incoming): array
+    private function mergeFields(array $base, array $incoming, string $slotLabel): array
     {
         foreach (['suggested_name', 'name', 'date_of_birth', 'preferred_occupation', 'about', 'education', 'desired_path'] as $key) {
+            if (! isset($incoming[$key]) || ! is_string($incoming[$key]) || trim($incoming[$key]) === '') {
+                continue;
+            }
+            $value = trim($incoming[$key]);
+            $isIdentity = in_array($key, self::IDENTITY_KEYS, true);
+            if ($isIdentity && $slotLabel === 'passport') {
+                $base[$key] = $value;
+                continue;
+            }
             if (! isset($base[$key]) || $base[$key] === null || $base[$key] === '') {
-                if (isset($incoming[$key]) && is_string($incoming[$key]) && trim($incoming[$key]) !== '') {
-                    $base[$key] = trim($incoming[$key]);
-                }
+                $base[$key] = $value;
             }
         }
 
@@ -265,6 +369,58 @@ class AnalyzeApplicantDocumentsWithAi
         }
 
         return $base;
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $slotFields
+     */
+    private function inferDobSource(array $slotFields): ?string
+    {
+        foreach (['passport', 'education_cert', 'language_cert', 'cv'] as $label) {
+            if ($this->stringField($slotFields[$label] ?? [], 'date_of_birth') !== null) {
+                return $label;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, array<string, mixed>>  $slotFields
+     * @return array<string, array<string, mixed>>
+     */
+    private function summarizeSlotDetections(array $slotFields): array
+    {
+        $out = [];
+        foreach ($slotFields as $label => $fields) {
+            $summary = [];
+            foreach (['suggested_name', 'date_of_birth', 'preferred_occupation', 'about', 'education', 'desired_path'] as $key) {
+                $value = $this->stringField($fields, $key);
+                if ($value !== null) {
+                    $summary[$key] = $value;
+                }
+            }
+            foreach (['education_entries', 'experiences', 'skills', 'languages', 'driving_licenses'] as $key) {
+                if ($key === 'driving_licenses') {
+                    $list = $this->stringListField($fields, $key);
+                } elseif ($key === 'languages') {
+                    $list = $this->languageEntries($fields);
+                } else {
+                    $list = $this->arrayField($fields, $key);
+                }
+                if ($list !== []) {
+                    $summary[$key.'_count'] = count($list);
+                }
+            }
+            if ($this->stringField($fields, 'mrz_text') !== null) {
+                $summary['mrz_text_present'] = true;
+            }
+            if ($summary !== []) {
+                $out[$label] = $summary;
+            }
+        }
+
+        return $out;
     }
 
     /**

@@ -13,6 +13,7 @@ use App\Services\Ai\AiReadiness;
 use App\Services\Ai\FakeLlmClient;
 use App\Services\AnalyzeApplicantDocumentsWithAi;
 use App\Services\Documents\IdentityMismatchGuard;
+use App\Services\Documents\Parsers\PassportMrzParser;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\Test;
@@ -29,6 +30,7 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
         $user = $this->makeApplicantWithFourDocs('Othmane El Badaoui');
 
         $fake = new FakeLlmClient;
+        // Slot order: cv, language_cert, education_cert, passport
         $fake->queueContent(json_encode([
             'suggested_name' => 'Othmane El Badaoui',
             'date_of_birth' => '1998-04-12',
@@ -44,8 +46,11 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
                 ['level' => 'Fachhochschulreife', 'status' => 'completed'],
             ],
         ], JSON_UNESCAPED_UNICODE));
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
 
-        $service = new AnalyzeApplicantDocumentsWithAi($fake, new IdentityMismatchGuard, new AiReadiness);
+        $service = $this->makeService($fake);
         $result = $service->handle($user);
 
         $this->assertSame('ran', $result['ingestion']->meta['ai_status'] ?? null);
@@ -58,6 +63,89 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
         $this->assertSame('B2', $languages['Deutsch'] ?? null);
         $this->assertSame('B1', $languages['Englisch'] ?? null);
         $this->assertSame('Othmane El Badaoui', $user->fresh()->name);
+        $this->assertArrayHasKey('cv', $result['ingestion']->meta['slot_detections'] ?? []);
+    }
+
+    #[Test]
+    public function passport_date_of_birth_wins_over_cv(): void
+    {
+        Storage::fake('local');
+        $user = $this->makeApplicantWithFourDocs('Anna Schmidt');
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'suggested_name' => 'Anna Schmidt',
+            'date_of_birth' => '2030-01-15',
+        ]));
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent(json_encode([
+            'suggested_name' => 'Anna Schmidt',
+            'date_of_birth' => '1995-06-15',
+        ]));
+
+        $result = $this->makeService($fake)->handle($user);
+        $profile = $result['profile']->fresh();
+
+        $this->assertSame('1995-06-15', $profile->date_of_birth?->format('Y-m-d'));
+        $this->assertSame([], $result['ingestion']->meta['field_flags'] ?? null);
+        $this->assertSame('passport', $result['ingestion']->meta['dob_source'] ?? null);
+    }
+
+    #[Test]
+    public function future_dob_from_cv_only_is_flagged_and_not_applied(): void
+    {
+        Storage::fake('local');
+        $user = $this->makeApplicantWithFourDocs('Anna Schmidt');
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'date_of_birth' => '2030-01-15',
+            'education' => 'Abitur',
+        ]));
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+
+        $result = $this->makeService($fake)->handle($user);
+        $profile = $result['profile']->fresh();
+
+        $this->assertNull($profile->date_of_birth);
+        $this->assertSame('Abitur', $profile->education);
+        $flags = $result['ingestion']->meta['field_flags'] ?? [];
+        $this->assertNotEmpty($flags);
+        $this->assertSame('date_of_birth', $flags[0]['field'] ?? null);
+        $this->assertSame('future', $flags[0]['code'] ?? null);
+        $payload = $result['ingestion']->toStaffPayload();
+        $this->assertNotEmpty($payload['field_flags']);
+    }
+
+    #[Test]
+    public function mrz_date_of_birth_overrides_passport_llm_date(): void
+    {
+        Storage::fake('local');
+        $user = $this->makeApplicantWithFourDocs('Anna Maria Eriksson');
+
+        $mrzText = "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<\n"
+            ."L898902C36UTO7408122F1204159ZE184226B<<<<<10";
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent(json_encode([
+            'suggested_name' => 'Wrong Name',
+            'date_of_birth' => '2001-01-01',
+            'mrz_text' => $mrzText,
+        ]));
+
+        $result = $this->makeService($fake)->handle($user);
+        $profile = $result['profile']->fresh();
+
+        $this->assertSame('1974-08-12', $profile->date_of_birth?->format('Y-m-d'));
+        $this->assertSame('mrz', $result['ingestion']->meta['dob_source'] ?? null);
+        $this->assertNotEmpty($result['ingestion']->passport);
+        $this->assertSame('1974-08-12', $result['ingestion']->passport['date_of_birth'] ?? null);
     }
 
     #[Test]
@@ -67,7 +155,7 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
         $user = User::factory()->create(['role' => Role::User, 'name' => 'Incomplete']);
         $user->ensureProfile();
 
-        $service = new AnalyzeApplicantDocumentsWithAi(new FakeLlmClient, new IdentityMismatchGuard, new AiReadiness);
+        $service = $this->makeService(new FakeLlmClient);
 
         $this->expectException(DocumentsIncompleteException::class);
         $service->handle($user);
@@ -87,7 +175,7 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
             }
         };
 
-        $service = new AnalyzeApplicantDocumentsWithAi($throwing, new IdentityMismatchGuard, new AiReadiness);
+        $service = $this->makeService($throwing);
 
         try {
             $service->handle($user);
@@ -98,6 +186,16 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
             $this->assertTrue(($profile->experiences ?? []) === [] || $profile->experiences === null);
             $this->assertTrue(($profile->languages ?? []) === [] || $profile->languages === null);
         }
+    }
+
+    private function makeService(FakeLlmClient $fake): AnalyzeApplicantDocumentsWithAi
+    {
+        return new AnalyzeApplicantDocumentsWithAi(
+            $fake,
+            new IdentityMismatchGuard,
+            new AiReadiness,
+            new PassportMrzParser,
+        );
     }
 
     private function makeApplicantWithFourDocs(string $name): User

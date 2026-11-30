@@ -5,11 +5,13 @@ namespace App\Services;
 use App\Enums\ApplicationStatus;
 use App\Enums\ApplyAttemptKind;
 use App\Enums\IntakeRunSiteStatus;
+use App\Enums\MailboxState;
 use App\Models\Application;
 use App\Models\ApplyAttempt;
 use App\Models\BlockEvent;
 use App\Models\DocArtifact;
 use App\Models\IntakeRunSite;
+use App\Models\MailboxIdentity;
 use App\Models\SiteIdentity;
 use App\Support\ModeBThankYouKpi;
 use Illuminate\Support\Facades\DB;
@@ -61,7 +63,8 @@ class BuildOpsReport
      *         }
      *     },
      *     funnel: list<array{status: string, count: int}>,
-     *     docCostUnits: int|null
+     *     docCostUnits: int|null,
+     *     failedMailboxCount: int
      * }
      */
     public function handle(): array
@@ -76,6 +79,9 @@ class BuildOpsReport
             'applyOutcomes' => $applyOutcomes,
             'funnel' => $this->funnel(),
             'docCostUnits' => $this->docCostUnits(),
+            'failedMailboxCount' => MailboxIdentity::query()
+                ->where('state', MailboxState::Failed)
+                ->count(),
         ];
     }
 

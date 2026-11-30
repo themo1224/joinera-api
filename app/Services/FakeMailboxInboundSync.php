@@ -17,6 +17,10 @@ class FakeMailboxInboundSync implements MailboxInboundSync
     /** @var array<string, list<array<string, mixed>>> */
     private array $queuedByAddress = [];
 
+    public function __construct(
+        private readonly RecordMailboxDisconnectedAlert $recordMailboxDisconnectedAlert,
+    ) {}
+
     public function failAuth(bool $enabled = true): void
     {
         $this->failAuth = $enabled;
@@ -56,6 +60,8 @@ class FakeMailboxInboundSync implements MailboxInboundSync
                 'state' => MailboxState::Failed,
                 'last_sync_error' => 'gmx_auth_failed',
             ])->save();
+
+            $this->recordMailboxDisconnectedAlert->handle($mailbox, 'gmx_auth_failed');
 
             return new SyncResult(authFailed: true, error: 'gmx_auth_failed');
         }

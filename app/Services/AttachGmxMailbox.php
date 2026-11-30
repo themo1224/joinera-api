@@ -20,6 +20,7 @@ class AttachGmxMailbox
     public function __construct(
         private readonly MailboxInboundSync $inboundSync,
         private readonly GmxAddressValidator $validator,
+        private readonly RecordMailboxDisconnectedAlert $recordMailboxDisconnectedAlert,
     ) {
     }
 
@@ -80,6 +81,8 @@ class AttachGmxMailbox
                 'state' => MailboxState::Failed,
                 'last_sync_error' => 'gmx_auth_failed',
             ])->save();
+
+            $this->recordMailboxDisconnectedAlert->handle($mailbox, 'gmx_auth_failed');
 
             throw $exception;
         }

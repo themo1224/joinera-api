@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Contracts\MailboxInboundSync;
 use App\Enums\MailboxState;
 use App\Models\MailboxIdentity;
+use App\Services\RecordMailboxDisconnectedAlert;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -16,8 +17,10 @@ class SyncGmxMailboxJob implements ShouldQueue
     {
     }
 
-    public function handle(MailboxInboundSync $inboundSync): void
-    {
+    public function handle(
+        MailboxInboundSync $inboundSync,
+        RecordMailboxDisconnectedAlert $recordMailboxDisconnectedAlert,
+    ): void {
         $mailbox = MailboxIdentity::query()->find($this->mailboxIdentityId);
 
         if ($mailbox === null) {
@@ -33,6 +36,8 @@ class SyncGmxMailboxJob implements ShouldQueue
                 'state' => MailboxState::Failed,
                 'last_sync_error' => 'gmx_auth_failed',
             ])->save();
+
+            $recordMailboxDisconnectedAlert->handle($mailbox, 'gmx_auth_failed');
 
             return;
         }

@@ -8,6 +8,7 @@ use App\Enums\MailboxState;
 use App\Exceptions\MailboxAuthFailedException;
 use App\Models\MailboxIdentity;
 use App\Models\MailboxMessage;
+use App\Services\RecordMailboxDisconnectedAlert;
 use App\Support\Mailbox\SyncResult;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -15,7 +16,10 @@ use Throwable;
 
 class GmxImapSync implements MailboxInboundSync
 {
-    public function __construct(private readonly MinimalImapClient $client) {}
+    public function __construct(
+        private readonly MinimalImapClient $client,
+        private readonly RecordMailboxDisconnectedAlert $recordMailboxDisconnectedAlert,
+    ) {}
 
     public function verify(string $address, string $password): void
     {
@@ -132,6 +136,8 @@ class GmxImapSync implements MailboxInboundSync
                 'state' => MailboxState::Failed,
                 'last_sync_error' => 'gmx_auth_failed',
             ])->save();
+
+            $this->recordMailboxDisconnectedAlert->handle($mailbox, 'gmx_auth_failed');
 
             return new SyncResult(authFailed: true, error: $exception->getMessage());
         } catch (Throwable $exception) {

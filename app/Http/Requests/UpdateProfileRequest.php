@@ -5,6 +5,7 @@ namespace App\Http\Requests;
 use App\Casts\StringListCast;
 use App\Models\Profile;
 use App\Support\AvailabilitySeasons;
+use App\Support\DateOfBirthPlausibility;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -102,6 +103,19 @@ class UpdateProfileRequest extends FormRequest
 
             if ($this->exists('industry') && StringListCast::normalize($this->input('industry')) === []) {
                 $validator->errors()->add('industry', 'The industry field must include at least one value.');
+            }
+
+            if ($this->exists('date_of_birth')) {
+                $raw = $this->input('date_of_birth');
+                if ($raw !== null && $raw !== '') {
+                    $code = DateOfBirthPlausibility::evaluate((string) $raw);
+                    if ($code !== null) {
+                        $validator->errors()->add(
+                            'date_of_birth',
+                            DateOfBirthPlausibility::messageFor($code),
+                        );
+                    }
+                }
             }
         });
     }

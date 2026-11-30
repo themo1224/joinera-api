@@ -4,12 +4,14 @@ namespace Tests\Feature;
 
 use App\Enums\ApplicationStatus;
 use App\Enums\ApplyAttemptKind;
+use App\Enums\MailboxState;
 use App\Models\Application;
 use App\Models\ApplyAttempt;
 use App\Models\BlockEvent;
 use App\Models\DocArtifact;
 use App\Models\IntakeRun;
 use App\Models\IntakeRunSite;
+use App\Models\MailboxIdentity;
 use App\Models\SiteIdentity;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -105,6 +107,16 @@ class StaffOpsReportTest extends TestCase
         DocArtifact::factory()->cv()->withCost(100)->create(['application_id' => $appForDocs->id]);
         DocArtifact::factory()->cover()->withCost(250)->create(['application_id' => $appForDocs->id]);
 
+        MailboxIdentity::factory()->for($candidate)->create([
+            'state' => MailboxState::Failed,
+            'address' => 'failed@gmx.de',
+            'domain' => 'gmx.de',
+        ]);
+        MailboxIdentity::factory()->for($other)->ready()->create([
+            'address' => 'ready@gmx.de',
+            'domain' => 'gmx.de',
+        ]);
+
         $response = $this->actingAs($staff, 'sanctum')
             ->getJson('/api/v1/ops/reports')
             ->assertOk()
@@ -117,6 +129,7 @@ class StaffOpsReportTest extends TestCase
             ->assertJsonPath('blocks.openPauseCount', 2)
             ->assertJsonPath('blocks.openBlockEventCount', 1)
             ->assertJsonPath('blocks.staffHelpCount', 1)
+            ->assertJsonPath('failedMailboxCount', 1)
             ->assertJsonPath('applyOutcomes.successAttempts', 1)
             ->assertJsonPath('applyOutcomes.challengeAttempts', 1)
             ->assertJsonPath('applyOutcomes.successRate', 0.25)
@@ -189,6 +202,7 @@ class StaffOpsReportTest extends TestCase
                 ],
                 'funnel' => [['status', 'count']],
                 'docCostUnits',
+                'failedMailboxCount',
             ]);
 
         $payload = $response->json();

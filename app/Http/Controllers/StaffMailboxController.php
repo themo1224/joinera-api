@@ -83,7 +83,7 @@ class StaffMailboxController extends Controller
 
             return response()->json(array_merge([
                 'code' => 'gmx_auth_failed',
-                'message' => 'GMX IMAP login failed. Check credentials and IMAP settings.',
+                'message' => 'GMX IMAP login failed — wrong password or IMAP is off in GMX settings.',
             ], $failed?->toPublicArray() ?? []), 422);
         }
 
@@ -129,7 +129,7 @@ class StaffMailboxController extends Controller
         if ($result->authFailed) {
             return response()->json(array_merge([
                 'code' => 'gmx_auth_failed',
-                'message' => 'GMX IMAP login failed during sync.',
+                'message' => 'GMX IMAP login failed during sync — wrong password or IMAP is off.',
                 'upserted' => 0,
             ], $fresh?->toPublicArray() ?? []), 422);
         }

@@ -44,6 +44,9 @@ final class DocumentIngestionResult
      */
     public function toStaffPayload(): array
     {
+        $slotDetections = $this->meta['slot_detections'] ?? [];
+        $fieldFlags = $this->meta['field_flags'] ?? [];
+
         return [
             'pages' => array_map(static fn (PageProbe $p): array => $p->toArray(), $this->pages),
             'suggested_name' => $this->suggestedName,
@@ -51,6 +54,8 @@ final class DocumentIngestionResult
             'passport' => $this->passport,
             'identity_guard' => $this->identityGuard,
             'auto_apply_blocked' => $this->autoApplyBlocked,
+            'slot_detections' => is_array($slotDetections) ? $slotDetections : [],
+            'field_flags' => is_array($fieldFlags) ? $fieldFlags : [],
             'fields' => [
                 'preferred_occupation' => $this->preferredOccupation,
                 'about' => $this->about,

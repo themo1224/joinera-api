@@ -17,6 +17,8 @@ class AdminAlert extends Model
 
     public const KIND_APPLY_CHALLENGE = 'apply_challenge';
 
+    public const KIND_MAILBOX_DISCONNECTED = 'mailbox_disconnected';
+
     /**
      * @return array<string, string>
      */

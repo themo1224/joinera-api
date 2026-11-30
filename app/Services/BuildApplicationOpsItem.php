@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Enums\DocArtifactKind;
 use App\Models\Application;
+use App\Models\ApplicationDocSend;
 use App\Models\ApplyAttempt;
 use App\Models\BlockEvent;
+use App\Models\DocArtifact;
 use App\Support\MissingInfoProfileTargets;
 use App\Support\ModeBFailureCatalog;
 use Illuminate\Support\Collection;
@@ -32,6 +34,9 @@ class BuildApplicationOpsItem
      *     docsFailureCode: string|null,
      *     hasCv: bool,
      *     hasCover: bool,
+     *     docsRule: string|null,
+     *     cvCacheHit: bool|null,
+     *     sendCount: int,
      *     companyApplyUrl: string|null,
      *     blockPaused: bool,
      *     lastAttemptKind: string|null,
@@ -85,6 +90,11 @@ class BuildApplicationOpsItem
             'hasCover' => $artifacts->contains(
                 static fn ($artifact): bool => $artifact->kind === DocArtifactKind::Cover,
             ),
+            'docsRule' => $this->docsRule($artifacts),
+            'cvCacheHit' => $this->cvCacheHit($artifacts),
+            'sendCount' => ApplicationDocSend::query()
+                ->where('application_id', $application->id)
+                ->count(),
             // Plan 27 — Staff opens the same company apply page to finish by hand.
             'companyApplyUrl' => is_string($companyApplyUrl) && $companyApplyUrl !== ''
                 ? $companyApplyUrl
@@ -130,6 +140,34 @@ class BuildApplicationOpsItem
             'profileTargets' => $targets,
             'profileHref' => MissingInfoProfileTargets::profileHref($applicantId, $labels, $targets),
         ];
+    }
+
+    /**
+     * @param  Collection<int, DocArtifact>  $artifacts
+     */
+    private function docsRule(Collection $artifacts): ?string
+    {
+        $cover = $artifacts->first(
+            static fn (DocArtifact $artifact): bool => $artifact->kind === DocArtifactKind::Cover,
+        );
+        $cv = $artifacts->first(
+            static fn (DocArtifact $artifact): bool => $artifact->kind === DocArtifactKind::Cv,
+        );
+        $picked = $cover ?? $cv;
+
+        return $picked?->rule?->value;
+    }
+
+    /**
+     * @param  Collection<int, DocArtifact>  $artifacts
+     */
+    private function cvCacheHit(Collection $artifacts): ?bool
+    {
+        $cv = $artifacts->first(
+            static fn (DocArtifact $artifact): bool => $artifact->kind === DocArtifactKind::Cv,
+        );
+
+        return $cv === null ? null : (bool) $cv->cache_hit;
     }
 
     /**

@@ -60,6 +60,187 @@ class StaffApplicationDocsTest extends TestCase
         }
     }
 
+    public function test_staff_download_inline_sets_inline_disposition(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts();
+
+        $response = $this->actingAs($staff, 'sanctum')
+            ->get('/api/v1/applications/'.$application->id.'/docs/cover?inline=1');
+
+        $response->assertOk();
+        $disposition = strtolower((string) $response->headers->get('content-disposition'));
+        $this->assertStringContainsString('inline', $disposition);
+        $this->assertStringNotContainsString('attachment', $disposition);
+    }
+
+    public function test_staff_can_get_and_update_cover_text_without_llm(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts(generatedCv: true);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cover/text')
+            ->assertOk()
+            ->assertJsonPath('editable', true)
+            ->assertJsonPath('cacheHit', false)
+            ->assertJsonPath('text', 'Original cover letter body.');
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson('/api/v1/applications/'.$application->id.'/docs/cover/text', [
+                'text' => 'Staff-edited Anschreiben ohne erfundenen Inhalt.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('kind', 'cover');
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cover/text')
+            ->assertOk()
+            ->assertJsonPath('text', 'Staff-edited Anschreiben ohne erfundenen Inhalt.');
+
+        $artifact = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cover)
+            ->first();
+        $this->assertNotNull($artifact);
+        $this->assertFalse((bool) $artifact->cache_hit);
+        $this->assertNull($artifact->llm_model);
+        $this->assertTrue(Storage::disk('local')->exists($artifact->path.'.txt'));
+        $this->assertSame(
+            'Staff-edited Anschreiben ohne erfundenen Inhalt.',
+            Storage::disk('local')->get($artifact->path.'.txt'),
+        );
+        $this->assertStringStartsWith('%PDF', (string) Storage::disk('local')->get($artifact->path));
+    }
+
+    public function test_staff_can_update_generated_cv_about_text(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts(generatedCv: true);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cv/text')
+            ->assertOk()
+            ->assertJsonPath('editable', true)
+            ->assertJsonPath('cacheHit', false);
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson('/api/v1/applications/'.$application->id.'/docs/cv/text', [
+                'text' => 'Überarbeiteter Profilabsatz aus dem Profil.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cv/text')
+            ->assertOk()
+            ->assertJsonPath('text', 'Überarbeiteter Profilabsatz aus dem Profil.');
+    }
+
+    public function test_staff_cannot_text_edit_cache_hit_cv(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts(generatedCv: false);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cv/text')
+            ->assertOk()
+            ->assertJsonPath('editable', false)
+            ->assertJsonPath('cacheHit', true);
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson('/api/v1/applications/'.$application->id.'/docs/cv/text', [
+                'text' => 'Should not land.',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'cv_text_not_editable');
+    }
+
+    public function test_staff_cannot_edit_docs_after_submitted(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts(generatedCv: true);
+        $application->status = ApplicationStatus::Submitted;
+        $application->save();
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson('/api/v1/applications/'.$application->id.'/docs/cover/text', [
+                'text' => 'Too late.',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'docs_edit_not_allowed');
+    }
+
+    public function test_empty_text_update_returns_422(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts(generatedCv: true);
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson('/api/v1/applications/'.$application->id.'/docs/cover/text', [
+                'text' => '   ',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'validation_error');
+    }
+
+    public function test_candidate_cannot_read_or_update_doc_text(): void
+    {
+        $candidate = User::factory()->create();
+        $application = $this->makeApplicationWithArtifacts(owner: $candidate, generatedCv: true);
+
+        $this->actingAs($candidate, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cover/text')
+            ->assertForbidden();
+
+        $this->actingAs($candidate, 'sanctum')
+            ->putJson('/api/v1/applications/'.$application->id.'/docs/cover/text', [
+                'text' => 'Nope.',
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_staff_can_list_and_download_doc_sends(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts();
+
+        $cvPath = sprintf('docs/sends/%d/1/cv.pdf', $application->id);
+        $coverPath = sprintf('docs/sends/%d/1/cover.pdf', $application->id);
+        Storage::disk('local')->put($cvPath, "%PDF-1.4\n%sent-cv\n%%EOF\n");
+        Storage::disk('local')->put($coverPath, "%PDF-1.4\n%sent-cover\n%%EOF\n");
+
+        $send = \App\Models\ApplicationDocSend::factory()->create([
+            'application_id' => $application->id,
+            'listing_title' => 'Fachinformatiker',
+            'company' => 'Acme GmbH',
+            'site' => 'azubiyo',
+            'sent_at' => now(),
+            'cv_disk' => 'local',
+            'cv_path' => $cvPath,
+            'cv_size' => 20,
+            'cover_disk' => 'local',
+            'cover_path' => $coverPath,
+            'cover_size' => 22,
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/sends')
+            ->assertOk()
+            ->assertJsonPath('sends.0.id', $send->id)
+            ->assertJsonPath('sends.0.company', 'Acme GmbH')
+            ->assertJsonPath('sends.0.hasCv', true)
+            ->assertJsonPath('sends.0.hasCover', true);
+
+        $response = $this->actingAs($staff, 'sanctum')
+            ->get('/api/v1/applications/'.$application->id.'/docs/sends/'.$send->id.'/docs/cv?inline=1');
+
+        $response->assertOk();
+        $this->assertStringStartsWith('%PDF', $response->streamedContent());
+        $this->assertStringContainsString('inline', strtolower((string) $response->headers->get('content-disposition')));
+    }
+
     public function test_candidate_cannot_download_docs(): void
     {
         $candidate = User::factory()->create();
@@ -190,10 +371,23 @@ class StaffApplicationDocsTest extends TestCase
         Queue::assertPushed(PrepareApplicationDocsJob::class);
     }
 
-    private function makeApplicationWithArtifacts(?User $owner = null): Application
+    private function makeApplicationWithArtifacts(?User $owner = null, bool $generatedCv = false): Application
     {
         $user = $owner ?? User::factory()->create();
-        $listing = Listing::factory()->create();
+        $profile = $user->ensureProfile();
+        $profile->fill([
+            'industry' => ['IT'],
+            'language' => 'de',
+            'education' => 'Abitur',
+            'desired_path' => 'ausbildung',
+            'about' => 'Profiltext aus dem Profil.',
+        ]);
+        $profile->save();
+
+        $listing = Listing::factory()->create([
+            'company' => 'Beispiel GmbH',
+            'title' => 'Fachinformatiker Systemintegration',
+        ]);
 
         $application = Application::factory()
             ->for($user)
@@ -207,11 +401,12 @@ class StaffApplicationDocsTest extends TestCase
             $path = sprintf('docs/%d/%s.pdf', $application->id, $kind->value);
             Storage::disk('local')->put($path, "%PDF-1.4\n%".$kind->value."\n%%EOF\n");
 
+            $cacheHit = $kind === DocArtifactKind::Cv && ! $generatedCv;
             DocArtifact::factory()->create([
                 'application_id' => $application->id,
                 'kind' => $kind,
-                'rule' => DocGenerationRule::CoverOnly,
-                'cache_hit' => $kind === DocArtifactKind::Cv,
+                'rule' => $generatedCv ? DocGenerationRule::CvAndCover : DocGenerationRule::CoverOnly,
+                'cache_hit' => $cacheHit,
                 'disk' => 'local',
                 'path' => $path,
                 'mime' => 'application/pdf',
@@ -221,6 +416,13 @@ class StaffApplicationDocsTest extends TestCase
                 'llm_completion_tokens' => 1,
                 'llm_total_tokens' => 2,
             ]);
+
+            if ($kind === DocArtifactKind::Cover) {
+                Storage::disk('local')->put($path.'.txt', 'Original cover letter body.');
+            }
+            if ($kind === DocArtifactKind::Cv && $generatedCv) {
+                Storage::disk('local')->put($path.'.txt', 'Original CV about paragraph.');
+            }
         }
 
         return $application;

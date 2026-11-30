@@ -14,6 +14,7 @@ use App\Models\Application;
 use App\Models\ApplyAttempt;
 use App\Models\BlockEvent;
 use App\Models\SiteIdentity;
+use App\Services\Docs\SnapshotApplicationDocsForSend;
 use App\Support\ScrubSecrets;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -25,6 +26,7 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
 {
     public function __construct(
         private readonly ModeBBrowserPort $browser,
+        private readonly SnapshotApplicationDocsForSend $snapshotDocs,
     ) {}
 
     public function handle(Application $application, ApplyAttempt $attempt): void
@@ -83,6 +85,13 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
 
             $application->refresh();
         });
+
+        // Freeze CV/cover for Staff sent-history; never block submit on snapshot failure.
+        $application->refresh();
+        $attempt->refresh();
+        if ($application->status === ApplicationStatus::Submitted) {
+            $this->snapshotDocs->handle($application, $attempt);
+        }
     }
 
     private function markIdentityMismatch(

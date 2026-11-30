@@ -83,6 +83,14 @@ class Application extends Model
     }
 
     /**
+     * @return HasMany<ApplicationDocSend, $this>
+     */
+    public function docSends(): HasMany
+    {
+        return $this->hasMany(ApplicationDocSend::class);
+    }
+
+    /**
      * @return array<string, string>
      */
     protected function casts(): array

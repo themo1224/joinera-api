@@ -104,7 +104,18 @@ Route::prefix('v1')->group(function () {
 
         Route::get('applications', [StaffApplicationController::class, 'index'])->middleware('staff');
         Route::get('applications/{application}', [StaffApplicationController::class, 'show'])->middleware('staff');
+        Route::get('applications/{application}/docs/sends', [StaffApplicationDocsController::class, 'listSends'])
+            ->middleware('staff');
+        Route::get('applications/{application}/docs/sends/{send}/docs/{kind}', [StaffApplicationDocsController::class, 'downloadSend'])
+            ->whereIn('kind', ['cv', 'cover'])
+            ->middleware('staff');
         Route::get('applications/{application}/docs/{kind}', [StaffApplicationDocsController::class, 'download'])
+            ->whereIn('kind', ['cv', 'cover'])
+            ->middleware('staff');
+        Route::get('applications/{application}/docs/{kind}/text', [StaffApplicationDocsController::class, 'showText'])
+            ->whereIn('kind', ['cv', 'cover'])
+            ->middleware('staff');
+        Route::put('applications/{application}/docs/{kind}/text', [StaffApplicationDocsController::class, 'updateText'])
             ->whereIn('kind', ['cv', 'cover'])
             ->middleware('staff');
         Route::post('applications/{application}/docs/generate', [StaffApplicationDocsController::class, 'generate'])

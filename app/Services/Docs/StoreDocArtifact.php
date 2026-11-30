@@ -22,6 +22,7 @@ class StoreDocArtifact
         string $pdfBytes,
         bool $cacheHit,
         ?GeneratedDocText $llm = null,
+        ?string $sidecarText = null,
     ): DocArtifact {
         $disk = (string) config('joinera.docs.disk', 'local');
         $path = sprintf(
@@ -44,9 +45,10 @@ class StoreDocArtifact
 
         Storage::disk($disk)->put($path, $pdfBytes);
 
-        // Sidecar plain text for Mode B Anschreiben textarea fill (cover only).
-        if ($kind === DocArtifactKind::Cover && $llm !== null && trim($llm->text) !== '') {
-            Storage::disk($disk)->put($path.'.txt', $llm->text);
+        // Sidecar plain text: cover for Mode B textarea fill; CV about text for Staff edit.
+        $text = $sidecarText ?? $llm?->text;
+        if (is_string($text) && trim($text) !== '') {
+            Storage::disk($disk)->put($path.'.txt', $text);
         }
 
         $usage = $llm?->usage;

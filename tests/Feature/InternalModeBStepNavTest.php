@@ -4,13 +4,15 @@ namespace Tests\Feature;
 
 use App\Contracts\LlmClient;
 use App\Services\Ai\FakeLlmClient;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Services\Apply\SuggestModeBStepNav;
+use App\Support\LlmChatResult;
 use Tests\TestCase;
 
+/**
+ * Step-nav is stateless LLM I/O — no DB. Avoid RefreshDatabase.
+ */
 class InternalModeBStepNavTest extends TestCase
 {
-    use RefreshDatabase;
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -19,6 +21,7 @@ class InternalModeBStepNavTest extends TestCase
             'joinera.mode_b.worker_secret' => 'worker-secret',
             'joinera.mode_b.ai_step_nav.enabled' => true,
             'joinera.mode_b.ai_step_nav.min_confidence' => 0.75,
+            'joinera.mode_b.ai_step_nav.max_tokens' => 400,
         ]);
     }
 
@@ -106,6 +109,99 @@ class InternalModeBStepNavTest extends TestCase
         $this->assertInstanceOf(FakeLlmClient::class, app(LlmClient::class));
     }
 
+    public function test_schema_v2_page_text_path_card_next(): void
+    {
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'action' => 'next',
+            'confidence' => 0.9,
+            'control_id' => 'c1',
+            'click' => [
+                'strategy' => 'text',
+                'text' => 'No CV required',
+            ],
+            'reason' => 'path card advance',
+            'refuse_reason' => null,
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->postJson('/api/v1/internal/mode-b/step-nav', [
+                'snapshot' => $this->sampleSnapshotV2(),
+            ])
+            ->assertOk()
+            ->assertJsonPath('action', 'next')
+            ->assertJsonPath('source', 'ai')
+            ->assertJsonPath('control_id', 'c1')
+            ->assertJsonPath('confidence', 0.9);
+    }
+
+    public function test_stuck_hint_adds_recovery_rules_and_keeps_page_text(): void
+    {
+        $captured = ['system' => null, 'user' => null];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string, user: ?string} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                    if (($message['role'] ?? null) === 'user' && is_string($message['content'] ?? null)) {
+                        $this->captured['user'] = $message['content'];
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'final_submit',
+                        'confidence' => 0.88,
+                        'control_id' => 'c2',
+                        'click' => ['strategy' => 'text', 'text' => 'Bewerbung absenden'],
+                        'reason' => 'stuck alternate submit',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshotV2();
+        $snapshot['hints']['stuck'] = true;
+        $snapshot['hints']['wizard_signature'] = 'step:personal|fields:3';
+        $snapshot['controls'][] = [
+            'id' => 'c2',
+            'tag' => 'button',
+            'role' => 'button',
+            'type' => 'submit',
+            'testid' => null,
+            'name_attr' => null,
+            'text' => 'Bewerbung absenden',
+            'aria_label' => null,
+            'classes' => [],
+            'disabled' => false,
+            'visible' => true,
+            'kind' => 'button',
+        ];
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('final_submit', $result['action']);
+        $this->assertSame('c2', $result['control_id']);
+        $this->assertNotNull($captured['system']);
+        $this->assertStringContainsString('Stuck recovery', (string) $captured['system']);
+        $this->assertNotNull($captured['user']);
+        $this->assertStringContainsString('page_text', (string) $captured['user']);
+        $this->assertStringContainsString('No CV required', (string) $captured['user']);
+        $this->assertStringContainsString('"stuck":true', (string) $captured['user']);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -137,6 +233,57 @@ class InternalModeBStepNavTest extends TestCase
             'hints' => [
                 'filled_field_count' => 3,
                 'has_file_input' => true,
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function sampleSnapshotV2(): array
+    {
+        return [
+            'schema_version' => 2,
+            'page' => [
+                'url_host' => 'jobs.example.com',
+                'url_path' => '/apply/methods',
+                'title' => 'How would you like to apply?',
+            ],
+            'step_index' => 1,
+            'page_text' => "How would you like to apply?\nNo CV required\nUpload your resume",
+            'controls' => [
+                [
+                    'id' => 'c0',
+                    'tag' => 'a',
+                    'role' => 'link',
+                    'type' => null,
+                    'testid' => null,
+                    'name_attr' => null,
+                    'text' => 'Cancel',
+                    'aria_label' => null,
+                    'classes' => [],
+                    'disabled' => false,
+                    'visible' => true,
+                    'kind' => 'link',
+                ],
+                [
+                    'id' => 'c1',
+                    'tag' => 'div',
+                    'role' => 'button',
+                    'type' => null,
+                    'testid' => 'application-method-no-cv',
+                    'name_attr' => null,
+                    'text' => 'No CV required',
+                    'aria_label' => null,
+                    'classes' => ['method-card'],
+                    'disabled' => false,
+                    'visible' => true,
+                    'kind' => 'card',
+                ],
+            ],
+            'hints' => [
+                'filled_field_count' => 0,
+                'has_file_input' => false,
             ],
         ];
     }

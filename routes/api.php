@@ -15,6 +15,7 @@ use App\Http\Controllers\ProfileCvController;
 use App\Http\Controllers\ProfileParseController;
 use App\Http\Controllers\ProfilePrioritiesController;
 use App\Http\Controllers\SiteIdentityController;
+use App\Http\Controllers\StaffAiHealthController;
 use App\Http\Controllers\StaffAiReadinessController;
 use App\Http\Controllers\StaffApplicationController;
 use App\Http\Controllers\StaffApplicationDocsController;
@@ -83,10 +84,14 @@ Route::prefix('v1')->group(function () {
         Route::get('users/{user}/profile/priorities', [StaffPrioritiesController::class, 'show'])->middleware('staff');
         Route::put('users/{user}/profile/priorities', [StaffPrioritiesController::class, 'update'])->middleware('staff');
         Route::post('users/{user}/profile/cv', [StaffProfileController::class, 'storeCv'])->middleware('staff');
+        Route::get('users/{user}/profile/cv/text', [StaffProfileController::class, 'showCvText'])->middleware('staff');
+        Route::put('users/{user}/profile/cv/text', [StaffProfileController::class, 'updateCvText'])->middleware('staff');
+        Route::get('users/{user}/profile/cv/preview', [StaffProfileController::class, 'previewCv'])->middleware('staff');
         Route::post('users/{user}/profile/parse', [StaffProfileController::class, 'parse'])->middleware('staff');
         Route::post('users/{user}/profile/documents', [StaffProfileController::class, 'storeDocument'])->middleware('staff');
         Route::post('users/{user}/profile/analyze-documents', [StaffProfileController::class, 'analyzeDocuments'])->middleware('staff');
         Route::get('ai/readiness', [StaffAiReadinessController::class, 'show'])->middleware('staff');
+        Route::get('ai/health', [StaffAiHealthController::class, 'show'])->middleware('staff');
         Route::post('users/{user}/profile/approvals', [StaffProfileController::class, 'approve'])->middleware('staff');
         Route::get('users/{user}/mailbox', [StaffMailboxController::class, 'show'])->middleware('staff');
         Route::put('users/{user}/mailbox/credentials', [StaffMailboxController::class, 'updateCredentials'])->middleware('admin');
@@ -101,6 +106,8 @@ Route::prefix('v1')->group(function () {
         Route::get('matches', [StaffMatchController::class, 'index'])->middleware('staff');
         Route::post('matches/queue-selected', [StaffMatchController::class, 'queueSelected'])->middleware('staff');
         Route::post('matches/{match}/force-queue', [StaffMatchController::class, 'forceQueue'])->middleware('staff');
+        Route::post('matches/{match}/not-a-fit', [StaffMatchController::class, 'notAFit'])->middleware('staff');
+        Route::post('matches/{match}/approve-review', [StaffMatchController::class, 'approveReview'])->middleware('staff');
 
         Route::get('applications', [StaffApplicationController::class, 'index'])->middleware('staff');
         Route::get('applications/{application}', [StaffApplicationController::class, 'show'])->middleware('staff');

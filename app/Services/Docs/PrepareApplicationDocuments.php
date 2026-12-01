@@ -37,6 +37,7 @@ class PrepareApplicationDocuments
         private readonly RenderCleanA4SplitHtml $renderHtml,
         private readonly PdfRenderer $pdfRenderer,
         private readonly StoreDocArtifact $storeArtifact,
+        private readonly BuildCvBodyDraftFromProfile $cvBodyDraft,
     ) {}
 
     public function handle(int $applicationId, bool $force = false): void
@@ -164,6 +165,10 @@ class PrepareApplicationDocuments
 
     private function prepareCoverOnly(Application $application, Profile $profile, Listing $listing): void
     {
+        if ($this->prepareFromMasterCv($application, $profile, $listing, DocGenerationRule::CoverOnly)) {
+            return;
+        }
+
         $cvAsset = $application->user?->cvAsset;
         $pdfBytes = $this->readBaseCvPdf($cvAsset);
         if ($pdfBytes === null) {
@@ -212,6 +217,10 @@ class PrepareApplicationDocuments
 
     private function prepareCvAndCover(Application $application, Profile $profile, Listing $listing): void
     {
+        if ($this->prepareFromMasterCv($application, $profile, $listing, DocGenerationRule::CvAndCover)) {
+            return;
+        }
+
         $user = $application->user;
         if ($user === null) {
             $this->fail($application, DocsFailureCode::LlmEmpty);
@@ -240,6 +249,12 @@ class PrepareApplicationDocuments
             $this->renderHtml->cover($user, $profile, $cover->text, $listing),
         );
 
+        // Richer sidecar so Staff Edit opens with full CV body (LLM about + structured profile).
+        $cvSidecar = $this->cvBodyDraft->handle($profile, $cv->text);
+        if ($cvSidecar === '') {
+            $cvSidecar = $cv->text;
+        }
+
         $this->storeArtifact->handle(
             $application,
             DocArtifactKind::Cv,
@@ -247,6 +262,7 @@ class PrepareApplicationDocuments
             $cvPdf,
             cacheHit: false,
             llm: $cv,
+            sidecarText: $cvSidecar,
         );
         $this->storeArtifact->handle(
             $application,
@@ -256,6 +272,64 @@ class PrepareApplicationDocuments
             cacheHit: false,
             llm: $cover,
         );
+    }
+
+    /**
+     * A1: when staff saved a master CV body, prefer it over base-PDF copy / LLM CV about.
+     *
+     * @return bool true when master was used (caller should return)
+     */
+    private function prepareFromMasterCv(
+        Application $application,
+        Profile $profile,
+        Listing $listing,
+        DocGenerationRule $rule,
+    ): bool {
+        $master = trim((string) ($profile->master_cv_body ?? ''));
+        if ($master === '') {
+            return false;
+        }
+
+        $user = $application->user;
+        if ($user === null) {
+            $this->fail($application, DocsFailureCode::LlmEmpty);
+
+            return true;
+        }
+
+        $cover = $this->generateCover->handle($profile, $listing);
+        if ($cover->text === '') {
+            $this->fail($application, DocsFailureCode::LlmEmpty);
+
+            return true;
+        }
+
+        $cvPdf = $this->pdfRenderer->render(
+            $this->renderHtml->cvBody($user, $profile, $master),
+        );
+        $coverPdf = $this->pdfRenderer->render(
+            $this->renderHtml->cover($user, $profile, $cover->text, $listing),
+        );
+
+        $this->storeArtifact->handle(
+            $application,
+            DocArtifactKind::Cv,
+            $rule,
+            $cvPdf,
+            cacheHit: false,
+            llm: null,
+            sidecarText: $master,
+        );
+        $this->storeArtifact->handle(
+            $application,
+            DocArtifactKind::Cover,
+            $rule,
+            $coverPdf,
+            cacheHit: false,
+            llm: $cover,
+        );
+
+        return true;
     }
 
     private function readBaseCvPdf(?CvAsset $cvAsset): ?string

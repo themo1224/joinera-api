@@ -123,7 +123,9 @@ class StaffApplicationDocsTest extends TestCase
             ->getJson('/api/v1/applications/'.$application->id.'/docs/cv/text')
             ->assertOk()
             ->assertJsonPath('editable', true)
-            ->assertJsonPath('cacheHit', false);
+            ->assertJsonPath('cacheHit', false)
+            ->assertJsonPath('source', 'sidecar')
+            ->assertJsonPath('text', 'Original CV about paragraph.');
 
         $this->actingAs($staff, 'sanctum')
             ->putJson('/api/v1/applications/'.$application->id.'/docs/cv/text', [
@@ -135,7 +137,92 @@ class StaffApplicationDocsTest extends TestCase
         $this->actingAs($staff, 'sanctum')
             ->getJson('/api/v1/applications/'.$application->id.'/docs/cv/text')
             ->assertOk()
-            ->assertJsonPath('text', 'Überarbeiteter Profilabsatz aus dem Profil.');
+            ->assertJsonPath('text', 'Überarbeiteter Profilabsatz aus dem Profil.')
+            ->assertJsonPath('source', 'sidecar');
+    }
+
+    public function test_staff_cv_text_falls_back_to_full_profile_draft_when_sidecar_missing(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts(generatedCv: true);
+
+        $profile = $application->user?->profile;
+        $this->assertNotNull($profile);
+        $profile->fill([
+            'about' => 'Profiltext aus dem Profil.',
+            'experiences' => [[
+                'organization' => 'Muster GmbH',
+                'title' => 'Praktikant',
+                'start' => '2024',
+                'end' => '2025',
+                'description' => 'Support und Dokumentation.',
+            ]],
+            'education_entries' => [[
+                'program' => 'Fachinformatiker',
+                'institution' => 'Berufsschule Berlin',
+                'start' => '2022',
+                'end' => '2025',
+            ]],
+            'skills' => [['name' => 'PHP', 'level' => 'gut']],
+            'languages' => [['language' => 'Deutsch', 'level' => 'C1']],
+        ]);
+        $profile->save();
+
+        $artifact = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cv)
+            ->firstOrFail();
+        Storage::disk('local')->delete($artifact->path.'.txt');
+
+        $response = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cv/text')
+            ->assertOk()
+            ->assertJsonPath('editable', true)
+            ->assertJsonPath('source', 'profile');
+
+        $text = (string) $response->json('text');
+        $this->assertStringContainsString('Über mich', $text);
+        $this->assertStringContainsString('Profiltext aus dem Profil.', $text);
+        $this->assertStringContainsString('Berufserfahrung', $text);
+        $this->assertStringContainsString('Muster GmbH', $text);
+        $this->assertStringContainsString('Ausbildung', $text);
+        $this->assertStringContainsString('Fachinformatiker', $text);
+        $this->assertStringContainsString('Kenntnisse', $text);
+        $this->assertStringContainsString('PHP', $text);
+        $this->assertStringContainsString('Sprachen', $text);
+        $this->assertStringContainsString('Deutsch', $text);
+    }
+
+    public function test_staff_can_save_full_cv_body_and_reread_it(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplicationWithArtifacts(generatedCv: true);
+
+        $body = "Über mich\nStarker Teamplayer.\n\nBerufserfahrung\nAcme — Entwickler\n2023 – heute\nAPIs gebaut.";
+
+        $this->actingAs($staff, 'sanctum')
+            ->putJson('/api/v1/applications/'.$application->id.'/docs/cv/text', [
+                'text' => $body,
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('kind', 'cv');
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id.'/docs/cv/text')
+            ->assertOk()
+            ->assertJsonPath('source', 'sidecar')
+            ->assertJsonPath('text', $body);
+
+        $artifact = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cv)
+            ->firstOrFail();
+        $this->assertFalse((bool) $artifact->cache_hit);
+        $this->assertTrue(Storage::disk('local')->exists($artifact->path));
+        $this->assertTrue(Storage::disk('local')->exists($artifact->path.'.txt'));
+        $this->assertSame($body, Storage::disk('local')->get($artifact->path.'.txt'));
+        $this->assertStringStartsWith('%PDF', (string) Storage::disk('local')->get($artifact->path));
     }
 
     public function test_staff_cannot_text_edit_cache_hit_cv(): void

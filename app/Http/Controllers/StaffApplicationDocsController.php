@@ -83,6 +83,7 @@ class StaffApplicationDocsController extends Controller
             'editable' => $result['editable'],
             'rule' => $result['rule'],
             'cacheHit' => $result['cacheHit'],
+            'source' => $result['source'],
         ]);
     }
 

@@ -134,6 +134,129 @@ body {
 HTML;
     }
 
+    /**
+     * Staff-edited freeform CV body: keep header chrome, render body as paragraphs
+     * (section headings in the text become bold lines).
+     */
+    public function cvBody(User $user, Profile $profile, string $bodyText): string
+    {
+        $name = $this->e($this->displayName($user));
+        $title = $this->e($this->professionalTitle($profile));
+        $initials = $this->e($this->initials($this->displayName($user)));
+        $email = $this->e((string) ($user->email ?? ''));
+        $city = '';
+        $body = $this->cvBodyParagraphsHtml($bodyText);
+
+        $accent = self::ACCENT;
+        $text = self::TEXT;
+        $secondary = self::SECONDARY;
+        $divider = self::DIVIDER;
+
+        return <<<HTML
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<style>
+@page { margin: 18mm 16mm 14mm 16mm; }
+body {
+  font-family: DejaVu Sans, sans-serif;
+  font-size: 9pt;
+  line-height: 1.4;
+  color: {$text};
+  margin: 0;
+}
+.avatar {
+  width: 48px;
+  height: 48px;
+  background: {$accent};
+  color: #fff;
+  text-align: center;
+  vertical-align: middle;
+  font-size: 12pt;
+  font-weight: bold;
+  border-radius: 24px;
+}
+.name { font-size: 14pt; font-weight: bold; color: {$text}; margin: 0 0 2px; }
+.role { font-size: 9pt; color: {$secondary}; margin: 0; }
+.contact { font-size: 7.5pt; color: {$secondary}; line-height: 1.45; }
+.hr { border: 0; border-top: 1px solid {$divider}; margin: 14px 0 12px; }
+.body p { font-size: 8.5pt; color: {$secondary}; margin: 0 0 8px; }
+.body .section { font-size: 9pt; font-weight: bold; color: {$text}; margin: 12px 0 4px; }
+.footer-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  background: {$accent};
+}
+</style>
+</head>
+<body>
+<div class="footer-bar"></div>
+<table width="100%" cellspacing="0" cellpadding="0">
+  <tr>
+    <td width="56" style="vertical-align: top;">
+      <div class="avatar">{$initials}</div>
+    </td>
+    <td style="vertical-align: middle; padding-left: 12px;">
+      <p class="name">{$name}</p>
+      <p class="role">{$title}</p>
+    </td>
+    <td width="38%" style="vertical-align: middle; text-align: right;">
+      <div class="contact">
+        {$email}<br>
+        {$city}
+      </div>
+    </td>
+  </tr>
+</table>
+
+<hr class="hr">
+<div class="body">{$body}</div>
+</body>
+</html>
+HTML;
+    }
+
+    private function cvBodyParagraphsHtml(string $bodyText): string
+    {
+        $sectionHeads = [
+            'über mich',
+            'berufserfahrung',
+            'ausbildung',
+            'kenntnisse',
+            'sprachen',
+            'sonstiges',
+        ];
+        $blocks = preg_split("/\R{2,}/", trim($bodyText)) ?: [trim($bodyText)];
+        $htmlParts = [];
+
+        foreach ($blocks as $block) {
+            $trimmed = trim($block);
+            if ($trimmed === '') {
+                continue;
+            }
+            $lines = preg_split("/\R/", $trimmed) ?: [$trimmed];
+            $first = trim((string) ($lines[0] ?? ''));
+            $isSection = in_array(mb_strtolower($first), $sectionHeads, true) && count($lines) >= 1;
+
+            if ($isSection) {
+                $htmlParts[] = '<p class="section">'.$this->e($first).'</p>';
+                $rest = trim(implode("\n", array_slice($lines, 1)));
+                if ($rest !== '') {
+                    $htmlParts[] = '<p>'.nl2br($this->e($rest)).'</p>';
+                }
+                continue;
+            }
+
+            $htmlParts[] = '<p>'.nl2br($this->e($trimmed)).'</p>';
+        }
+
+        return $htmlParts === [] ? '<p></p>' : implode("\n", $htmlParts);
+    }
+
     public function cover(User $user, Profile $profile, string $bodyText, ?Listing $listing = null): string
     {
         $name = $this->e($this->displayName($user));

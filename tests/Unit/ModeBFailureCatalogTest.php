@@ -35,7 +35,7 @@ class ModeBFailureCatalogTest extends TestCase
             'profile_incomplete' => ['profile_incomplete', 'missing required apply'],
             'mailbox_not_ready' => ['mailbox_not_ready', 'GMX apply mailbox'],
             'confirmation_not_found' => ['confirmation_not_found', 'thank-you'],
-            'empty_document_upload' => ['empty_document_upload', 'empty on a present form slot'],
+            'empty_document_upload' => ['empty_document_upload', 'not accepted on a present form slot'],
             'missing_artifacts' => ['missing_artifacts', 'CV or cover letter'],
             'worker_timeout' => ['worker_timeout', 'browser worker timed out'],
             'captcha_solver_retryable' => ['captcha_solver_retryable', 'Captcha solver'],

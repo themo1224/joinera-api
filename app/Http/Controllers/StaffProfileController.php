@@ -19,15 +19,26 @@ use App\Models\Profile;
 use App\Models\User;
 use App\Services\AnalyzeApplicantDocumentsWithAi;
 use App\Services\CvStorage;
+use App\Services\Docs\ReadProfileMasterCvText;
+use App\Services\Docs\RenderProfileMasterCvPreview;
+use App\Services\Docs\UpdateProfileMasterCvText;
 use App\Services\ParseProfileCv;
 use App\Services\ParseProfileDocument;
 use App\Services\ProfileDocumentStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StaffProfileController extends Controller
 {
-    private const MATCH_INPUT_FIELDS = ['industry', 'language', 'education', 'desired_path'];
+    private const MATCH_INPUT_FIELDS = [
+        'industry',
+        'language',
+        'education',
+        'desired_path',
+        'desired_path_types',
+        'exclusion_keywords',
+    ];
 
     public function __construct(
         private readonly CvStorage $cvStorage,
@@ -35,6 +46,9 @@ class StaffProfileController extends Controller
         private readonly ParseProfileCv $parseProfileCv,
         private readonly ParseProfileDocument $parseProfileDocument,
         private readonly AnalyzeApplicantDocumentsWithAi $analyzeApplicantDocumentsWithAi,
+        private readonly ReadProfileMasterCvText $readMasterCvText,
+        private readonly UpdateProfileMasterCvText $updateMasterCvText,
+        private readonly RenderProfileMasterCvPreview $renderMasterCvPreview,
     ) {}
 
     public function show(User $user): JsonResponse
@@ -103,6 +117,90 @@ class StaffProfileController extends Controller
         $user->load(['cvAsset', 'profileDocumentAssets']);
 
         return response()->json($profile->fresh()->toStaffArray($user->cvAsset), 201);
+    }
+
+    public function showCvText(User $user): JsonResponse
+    {
+        if ($user->role !== Role::User) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        $profile = $user->ensureProfile();
+        $result = $this->readMasterCvText->handle($profile);
+
+        return response()->json([
+            'success' => true,
+            'text' => $result['text'],
+            'source' => $result['source'],
+            'hasStored' => $result['hasStored'],
+        ]);
+    }
+
+    public function updateCvText(Request $request, User $user): JsonResponse
+    {
+        if ($user->role !== Role::User) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        $text = $request->input('text');
+        if (! is_string($text)) {
+            return response()->json([
+                'code' => 'validation_error',
+                'message' => 'Text is required.',
+            ], 422);
+        }
+
+        $profile = $user->ensureProfile();
+        $result = $this->updateMasterCvText->handle($profile, $text);
+        if (! $result['ok']) {
+            return response()->json([
+                'code' => $result['code'],
+                'message' => $result['message'],
+            ], $result['status']);
+        }
+
+        return response()->json([
+            'success' => true,
+            'userId' => $user->id,
+        ]);
+    }
+
+    public function previewCv(User $user): StreamedResponse|JsonResponse
+    {
+        if ($user->role !== Role::User) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        $result = $this->renderMasterCvPreview->handle($user);
+        if (! $result['ok']) {
+            return response()->json([
+                'code' => $result['code'],
+                'message' => $result['message'],
+            ], $result['status']);
+        }
+
+        $bytes = $result['bytes'];
+        $filename = $result['filename'];
+
+        return response()->streamDownload(
+            static function () use ($bytes): void {
+                echo $bytes;
+            },
+            $filename,
+            [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="'.$filename.'"',
+            ],
+        );
     }
 
     public function parse(User $user): JsonResponse

@@ -240,8 +240,8 @@ final class ModeBFailureCatalog
             ),
             'empty_document_upload' => self::entry(
                 'empty_document_upload',
-                'CV or cover letter upload was empty on a present form slot',
-                'Lebenslauf- oder Anschreiben-Upload auf vorhandenem Feld leer',
+                'CV or cover letter was not accepted on a present form slot (empty or site rejected upload)',
+                'Lebenslauf oder Anschreiben auf vorhandenem Feld nicht übernommen (leer oder vom Portal abgelehnt)',
                 'hard',
                 false,
             ),

@@ -96,6 +96,107 @@ class PrepareApplicationDocsTest extends TestCase
         });
     }
 
+    public function test_same_category_with_master_cv_prefers_master_over_base_pdf(): void
+    {
+        $master = "Über mich\nMaster freigegeben.\n\nBerufserfahrung\nJoinera — Ops";
+        $application = $this->makeQueuedApplication(
+            industry: 'IT',
+            category: 'IT',
+            withBaseCv: true,
+            masterCvBody: $master,
+        );
+
+        app(PrepareApplicationDocuments::class)->handle($application->id);
+
+        $application->refresh();
+        $this->assertSame(ApplicationStatus::Applying, $application->status);
+        $this->assertNull($application->docs_failure_code);
+
+        $cv = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cv)
+            ->first();
+        $cover = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cover)
+            ->first();
+
+        $this->assertNotNull($cv);
+        $this->assertNotNull($cover);
+        $this->assertFalse($cv->cache_hit);
+        $this->assertSame(DocGenerationRule::CoverOnly, $cv->rule);
+        $this->assertNull($cv->llm_model);
+        $this->assertNotNull($cover->llm_model);
+
+        $sidecar = Storage::disk('local')->get($cv->path.'.txt');
+        $this->assertSame($master, $sidecar);
+    }
+
+    public function test_different_category_with_master_cv_uses_master_without_llm_cv(): void
+    {
+        $master = "Über mich\nTailored master body.";
+        $application = $this->makeQueuedApplication(
+            industry: 'IT',
+            category: 'nursing',
+            withBaseCv: true,
+            masterCvBody: $master,
+        );
+
+        app(PrepareApplicationDocuments::class)->handle($application->id);
+
+        $application->refresh();
+        $this->assertSame(ApplicationStatus::Applying, $application->status);
+
+        $cv = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cv)
+            ->first();
+        $cover = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cover)
+            ->first();
+
+        $this->assertNotNull($cv);
+        $this->assertNotNull($cover);
+        $this->assertFalse($cv->cache_hit);
+        $this->assertSame(DocGenerationRule::CvAndCover, $cv->rule);
+        $this->assertNull($cv->llm_model);
+        $this->assertNotNull($cover->llm_model);
+        $this->assertSame($master, Storage::disk('local')->get($cv->path.'.txt'));
+    }
+
+    public function test_force_regenerate_picks_up_updated_master_cv(): void
+    {
+        $application = $this->makeQueuedApplication(
+            industry: 'IT',
+            category: 'IT',
+            withBaseCv: true,
+            masterCvBody: 'Erste Master Version',
+        );
+
+        app(PrepareApplicationDocuments::class)->handle($application->id);
+        $beforePath = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cv)
+            ->value('path');
+        $this->assertNotNull($beforePath);
+        $this->assertSame('Erste Master Version', Storage::disk('local')->get($beforePath.'.txt'));
+
+        $profile = $application->user?->profile;
+        $this->assertNotNull($profile);
+        $profile->master_cv_body = 'Zweite Master Version';
+        $profile->save();
+
+        app(PrepareApplicationDocuments::class)->handle($application->id, force: true);
+
+        $afterPath = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cv)
+            ->value('path');
+        $this->assertNotNull($afterPath);
+        $this->assertSame('Zweite Master Version', Storage::disk('local')->get($afterPath.'.txt'));
+    }
+
     public function test_different_category_stores_new_cv_and_cover(): void
     {
         $application = $this->makeQueuedApplication(industry: 'IT', category: 'nursing', withBaseCv: true);
@@ -315,6 +416,7 @@ class PrepareApplicationDocsTest extends TestCase
         ?string $industry,
         ?string $category,
         bool $withBaseCv,
+        ?string $masterCvBody = null,
     ): Application {
         $user = User::factory()->create();
 
@@ -325,6 +427,7 @@ class PrepareApplicationDocsTest extends TestCase
             'city' => 'Berlin',
             'province' => 'BE',
             'language' => 'de',
+            'master_cv_body' => $masterCvBody,
         ]);
         $profile->save();
 

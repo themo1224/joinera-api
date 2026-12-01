@@ -10,7 +10,7 @@ use App\Models\DocArtifact;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Staff edits cover / CV about prose and re-renders PDF without calling the LLM.
+ * Staff edits cover / full CV body and re-renders PDF without calling the LLM.
  */
 class UpdateApplicationDocText
 {
@@ -18,6 +18,7 @@ class UpdateApplicationDocText
         private readonly RenderCleanA4SplitHtml $renderHtml,
         private readonly PdfRenderer $pdfRenderer,
         private readonly StoreDocArtifact $storeArtifact,
+        private readonly BuildCvBodyDraftFromProfile $cvBodyDraft,
     ) {}
 
     /**
@@ -86,7 +87,7 @@ class UpdateApplicationDocText
 
         $html = $kind === DocArtifactKind::Cover
             ? $this->renderHtml->cover($user, $profile, $trimmed, $application->listing)
-            : $this->renderHtml->cv($user, $profile, $trimmed);
+            : $this->renderHtml->cvBody($user, $profile, $trimmed);
 
         $pdfBytes = $this->pdfRenderer->render($html);
 
@@ -107,7 +108,7 @@ class UpdateApplicationDocText
     }
 
     /**
-     * @return array{ok: true, text: string, editable: bool, rule: string, cacheHit: bool}|array{ok: false, code: string, status: int, message: string}
+     * @return array{ok: true, text: string, editable: bool, rule: string, cacheHit: bool, source: string}|array{ok: false, code: string, status: int, message: string}
      */
     public function read(Application $application, DocArtifactKind $kind): array
     {
@@ -128,11 +129,26 @@ class UpdateApplicationDocText
 
         $editable = ! ($kind === DocArtifactKind::Cv && $artifact->cache_hit);
         $text = '';
+        $source = 'empty';
         $sidecar = $artifact->path.'.txt';
         if (Storage::disk($artifact->disk)->exists($sidecar)) {
             $raw = Storage::disk($artifact->disk)->get($sidecar);
-            if (is_string($raw)) {
+            if (is_string($raw) && trim($raw) !== '') {
                 $text = $raw;
+                $source = 'sidecar';
+            }
+        }
+
+        // Missing sidecar: seed a full CV draft from profile (not About-only).
+        if ($text === '' && $editable && $kind === DocArtifactKind::Cv) {
+            $application->loadMissing('user.profile');
+            $profile = $application->user?->profile;
+            if ($profile !== null) {
+                $draft = $this->cvBodyDraft->handle($profile);
+                if ($draft !== '') {
+                    $text = $draft;
+                    $source = 'profile';
+                }
             }
         }
 
@@ -142,6 +158,7 @@ class UpdateApplicationDocText
             'editable' => $editable,
             'rule' => $artifact->rule->value,
             'cacheHit' => (bool) $artifact->cache_hit,
+            'source' => $source,
         ];
     }
 }

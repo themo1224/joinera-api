@@ -4,6 +4,7 @@ namespace App\Services\Documents;
 
 use App\Contracts\LlmClient;
 use App\Exceptions\LlmRequestException;
+use App\Support\AiTask;
 
 /**
  * Tiny text-only residual structurer. Disabled unless joinera.documents.residual_llm is true.
@@ -58,6 +59,7 @@ PROMPT;
                 ['role' => 'system', 'content' => $prompt],
                 ['role' => 'user', 'content' => "Known so far:\n".json_encode($current, JSON_UNESCAPED_UNICODE)."\n\nText:\n".$trimmed],
             ], [
+                'task' => AiTask::RESIDUAL_LLM,
                 'temperature' => 0,
                 'max_tokens' => 1200,
             ]);

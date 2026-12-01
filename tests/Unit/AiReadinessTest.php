@@ -130,6 +130,36 @@ class AiReadinessTest extends TestCase
     }
 
     #[Test]
+    public function it_is_ready_for_routed_when_openai_or_anthropic_key_present(): void
+    {
+        config([
+            'joinera.ai.driver' => 'routed',
+            'joinera.ai.openai.api_key' => 'sk-test',
+            'joinera.ai.anthropic.api_key' => '',
+        ]);
+
+        $result = app(AiReadiness::class)->evaluate();
+
+        $this->assertTrue($result['ready']);
+        Http::assertNothingSent();
+    }
+
+    #[Test]
+    public function it_reports_not_configured_for_routed_when_both_keys_missing(): void
+    {
+        config([
+            'joinera.ai.driver' => 'routed',
+            'joinera.ai.openai.api_key' => '',
+            'joinera.ai.anthropic.api_key' => '  ',
+        ]);
+
+        $result = app(AiReadiness::class)->evaluate();
+
+        $this->assertFalse($result['ready']);
+        $this->assertSame(AiUnavailableException::CODE_NOT_CONFIGURED, $result['code']);
+    }
+
+    #[Test]
     public function assert_ready_throws_structured_exception(): void
     {
         config([

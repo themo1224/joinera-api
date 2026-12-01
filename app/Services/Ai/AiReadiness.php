@@ -47,11 +47,13 @@ class AiReadiness
      */
     public function evaluate(): array
     {
-        $driver = strtolower(trim((string) config('joinera.ai.driver', 'openrouter')));
+        $driver = strtolower(trim((string) config('joinera.ai.driver', 'routed')));
 
         return match ($driver) {
             'fake' => ['ready' => true],
             'gemini' => $this->evaluateGemini(),
+            'openrouter' => $this->evaluateOpenRouter(),
+            'routed' => $this->evaluateRouted(),
             default => $this->evaluateOpenRouter(),
         };
     }
@@ -68,6 +70,26 @@ class AiReadiness
         }
 
         return false;
+    }
+
+    /**
+     * Routed driver is ready when at least one of OpenAI / Anthropic keys is present.
+     * Live credit probes live on GET /api/v1/ai/health.
+     *
+     * @return array{ready: true}|array{ready: false, code: string, message: string}
+     */
+    private function evaluateRouted(): array
+    {
+        $openai = trim((string) config('joinera.ai.openai.api_key'));
+        $anthropic = trim((string) config('joinera.ai.anthropic.api_key'));
+
+        if ($openai === '' && $anthropic === '') {
+            return $this->notConfigured(
+                'AI is not configured (OPENAI_API_KEY and ANTHROPIC_API_KEY are missing).'
+            );
+        }
+
+        return ['ready' => true];
     }
 
     /**

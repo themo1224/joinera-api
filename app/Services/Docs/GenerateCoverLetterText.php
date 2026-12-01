@@ -6,6 +6,7 @@ use App\Contracts\LlmClient;
 use App\Exceptions\LlmRequestException;
 use App\Models\Listing;
 use App\Models\Profile;
+use App\Support\AiTask;
 use App\Support\GeneratedDocText;
 use App\Support\ProfilePromptContext;
 
@@ -53,6 +54,7 @@ class GenerateCoverLetterText
                 'content' => $userPrompt,
             ],
         ], [
+            'task' => AiTask::GENERATE_COVER_LETTER,
             'temperature' => 0.4,
             'max_tokens' => 900,
         ]);

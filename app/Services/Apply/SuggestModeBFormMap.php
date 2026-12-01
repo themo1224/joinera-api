@@ -4,6 +4,7 @@ namespace App\Services\Apply;
 
 use App\Contracts\LlmClient;
 use App\Exceptions\LlmRequestException;
+use App\Support\AiTask;
 
 /**
  * Plan 40 — AI form-map: map scrubbed field labels to grounded Candidate pack values.
@@ -149,9 +150,11 @@ Rules:
 PROMPT;
 
         $chatOptions = [
+            'task' => AiTask::MODE_B_FORM_MAP,
             'temperature' => 0,
             'max_tokens' => $maxTokens,
         ];
+        // Optional single-model override collapses the routed chain (see RoutedLlmClient).
         if ($model !== '') {
             $chatOptions['model'] = $model;
         }

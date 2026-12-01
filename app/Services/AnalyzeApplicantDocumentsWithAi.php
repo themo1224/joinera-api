@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\Ai\AiReadiness;
 use App\Services\Documents\IdentityMismatchGuard;
 use App\Services\Documents\Parsers\PassportMrzParser;
+use App\Support\AiTask;
 use App\Support\CvParseResult;
 use App\Support\DateOfBirthPlausibility;
 use App\Support\Documents\DocumentIngestionResult;
@@ -192,7 +193,11 @@ class AnalyzeApplicantDocumentsWithAi
                 'ai_status' => 'ran',
                 'ai_model' => $models[0] ?? null,
                 'ai_slot_failures' => $failures,
-                'source' => 'openrouter_pdf_per_slot',
+                'source' => match ((string) config('joinera.ai.driver')) {
+                    'gemini' => 'gemini_pdf_per_slot',
+                    'routed' => 'routed_pdf_per_slot',
+                    default => 'openrouter_pdf_per_slot',
+                },
                 'dob_source' => $dobSource,
                 'slot_detections' => $slotDetections,
                 'field_flags' => $fieldFlags,
@@ -231,11 +236,12 @@ class AnalyzeApplicantDocumentsWithAi
         $filePart = $this->contentPartForAsset($slotLabel, $disk, $path, $mime, $originalName);
 
         $options = [
+            'task' => AiTask::ANALYZE_DOCUMENTS,
             'temperature' => 0,
             'max_tokens' => 1200,
         ];
 
-        // OpenRouter PDF plugin only — Gemini uses native inline PDF/image parts.
+        // OpenRouter PDF plugin only — Gemini/Anthropic use native inline PDF/image parts.
         if ((string) config('joinera.ai.driver') === 'openrouter') {
             $engine = trim((string) config('joinera.ai.openrouter.pdf_engine', 'mistral-ocr'));
             if ($engine === '') {

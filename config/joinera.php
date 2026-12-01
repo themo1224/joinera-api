@@ -178,10 +178,79 @@ return [
 
     // LLM port for preparing_docs / cover+CV / staff document analyze.
     'ai' => [
-        // openrouter | gemini | fake — testing env always uses Fake in AppServiceProvider.
-        'driver' => env('JOINERA_AI_DRIVER', 'openrouter'),
+        // routed | openrouter | gemini | fake — testing env always uses Fake in AppServiceProvider.
+        'driver' => env('JOINERA_AI_DRIVER', 'routed'),
         // PHPUnit only: set true in a test to exercise live key/credit probes (Http::fake).
         'force_readiness_check' => false,
+        'openai' => [
+            'api_key' => env('OPENAI_API_KEY'),
+            'base_url' => rtrim((string) env('OPENAI_BASE_URL', 'https://api.openai.com/v1'), '/'),
+            'model' => env('OPENAI_MODEL', 'gpt-4o-mini'),
+            'timeout' => max(5, (int) env('OPENAI_TIMEOUT', 120)),
+            'connect_timeout' => max(5, (int) env('OPENAI_CONNECT_TIMEOUT', 45)),
+            'retries' => max(1, (int) env('OPENAI_RETRIES', 2)),
+        ],
+        'anthropic' => [
+            'api_key' => env('ANTHROPIC_API_KEY'),
+            'base_url' => rtrim((string) env('ANTHROPIC_BASE_URL', 'https://api.anthropic.com'), '/'),
+            'version' => env('ANTHROPIC_VERSION', '2023-06-01'),
+            'model' => env('ANTHROPIC_MODEL', 'claude-sonnet-5-5'),
+            'timeout' => max(5, (int) env('ANTHROPIC_TIMEOUT', 180)),
+            'connect_timeout' => max(5, (int) env('ANTHROPIC_CONNECT_TIMEOUT', 45)),
+            'retries' => max(1, (int) env('ANTHROPIC_RETRIES', 2)),
+        ],
+        // Per-task provider:model chains (comma-separated env overrides).
+        'tasks' => [
+            'analyze_documents' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_ANALYZE_DOCUMENTS',
+                [
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                ],
+            ),
+            'generate_cover_letter' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_GENERATE_COVER_LETTER',
+                [
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                ],
+            ),
+            // Apply path: success over cost. Form fill + wizard nav must not cheap out.
+            'mode_b_form_map' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_FORM_MAP',
+                [
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                ],
+            ),
+            'mode_b_step_nav' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_STEP_NAV',
+                [
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                ],
+            ),
+            'residual_llm' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_RESIDUAL_LLM',
+                [
+                    ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
+                ],
+            ),
+            'generate_cv_text' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_GENERATE_CV_TEXT',
+                [
+                    ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
+                ],
+            ),
+        ],
         'gemini' => [
             'api_key' => env('GEMINI_API_KEY'),
             'base_url' => rtrim((string) env(

@@ -24,6 +24,7 @@ use App\Listeners\DispatchRematchOnProfilePrioritiesChanged;
 use App\Services\Ai\FakeLlmClient;
 use App\Services\Ai\GeminiLlmClient;
 use App\Services\Ai\OpenRouterLlmClient;
+use App\Services\Ai\RoutedLlmClient;
 use App\Services\Apply\FixtureModeBBrowserAdapter;
 use App\Services\Apply\HttpModeBBrowserAdapter;
 use App\Services\Apply\RunModeBSubmitAfterDocsReady;
@@ -93,12 +94,15 @@ class AppServiceProvider extends ServiceProvider
                 return $app->make(FakeLlmClient::class);
             }
 
-            $driver = (string) config('joinera.ai.driver', 'openrouter');
+            $driver = (string) config('joinera.ai.driver', 'routed');
             if ($driver === 'gemini') {
                 return $app->make(GeminiLlmClient::class);
             }
+            if ($driver === 'openrouter') {
+                return $app->make(OpenRouterLlmClient::class);
+            }
 
-            return $app->make(OpenRouterLlmClient::class);
+            return $app->make(RoutedLlmClient::class);
         });
 
         $this->app->bind(PdfRenderer::class, function ($app) {

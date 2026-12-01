@@ -4,6 +4,7 @@ namespace App\Services\Apply;
 
 use App\Contracts\LlmClient;
 use App\Exceptions\LlmRequestException;
+use App\Support\AiTask;
 
 /**
  * AI Step Navigator — classify Next vs final Submit from a scrubbed control snapshot.
@@ -103,6 +104,7 @@ STUCK;
                 ['role' => 'system', 'content' => $system],
                 ['role' => 'user', 'content' => $userPayload],
             ], [
+                'task' => AiTask::MODE_B_STEP_NAV,
                 'temperature' => 0,
                 'max_tokens' => $maxTokens,
             ]);

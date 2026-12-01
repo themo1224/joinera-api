@@ -6,6 +6,7 @@ use App\Contracts\LlmClient;
 use App\Exceptions\LlmRequestException;
 use App\Models\Listing;
 use App\Models\Profile;
+use App\Support\AiTask;
 use App\Support\GeneratedDocText;
 use App\Support\ProfilePromptContext;
 
@@ -52,6 +53,7 @@ class GenerateCvText
                 'content' => $userPrompt,
             ],
         ], [
+            'task' => AiTask::GENERATE_CV_TEXT,
             'temperature' => 0.3,
             'max_tokens' => 500,
         ]);

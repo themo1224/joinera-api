@@ -41,6 +41,8 @@ class BuildApplicantDirectoryItem
             'language' => (string) ($profile?->language ?? ''),
             'education' => (string) ($profile?->education ?? ''),
             'desiredPath' => (string) ($profile?->desired_path ?? ''),
+            'desiredPathTypes' => $profile?->desiredPathTypes() ?? [],
+            'exclusionKeywords' => $profile?->exclusionKeywords() ?? [],
             'preferredOccupation' => (string) ($profile?->preferred_occupation ?? ''),
             'availableFrom' => $profile?->available_from?->format('Y-m-d'),
             'availabilitySeasons' => $profile?->availability_seasons ?? [],

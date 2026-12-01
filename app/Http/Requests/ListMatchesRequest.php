@@ -21,6 +21,7 @@ class ListMatchesRequest extends FormRequest
         return [
             'status' => ['required', 'string', Rule::in([
                 MatchStatus::Proposed->value,
+                MatchStatus::Review->value,
                 MatchStatus::Queued->value,
                 MatchStatus::Skipped->value,
             ])],

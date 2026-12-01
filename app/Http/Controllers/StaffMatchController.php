@@ -5,15 +5,19 @@ namespace App\Http\Controllers;
 use App\Enums\MatchStatus;
 use App\Enums\Role;
 use App\Exceptions\ApplyCapExceededException;
+use App\Exceptions\MatchNotInReviewException;
 use App\Exceptions\MatchNotProposedException;
+use App\Exceptions\MatchNotRejectableException;
 use App\Exceptions\MatchNotSkippedException;
 use App\Exceptions\MissingCompanyApplyUrlException;
 use App\Http\Requests\ListMatchesRequest;
 use App\Http\Requests\QueueSelectedMatchesRequest;
 use App\Models\CandidateListingMatch;
 use App\Models\User;
+use App\Services\ApproveReviewMatch;
 use App\Services\BuildMatchOpsItem;
 use App\Services\ForceQueueCandidateListingMatch;
+use App\Services\MarkMatchNotAFit;
 use App\Services\QueueSelectedCandidateListingMatches;
 use App\Services\ResolveApplyCapUsage;
 use Illuminate\Http\JsonResponse;
@@ -26,6 +30,8 @@ class StaffMatchController extends Controller
         private readonly BuildMatchOpsItem $buildMatchOpsItem,
         private readonly ForceQueueCandidateListingMatch $forceQueue,
         private readonly QueueSelectedCandidateListingMatches $queueSelected,
+        private readonly MarkMatchNotAFit $markNotAFit,
+        private readonly ApproveReviewMatch $approveReview,
         private readonly ResolveApplyCapUsage $resolveApplyCapUsage,
     ) {
     }
@@ -177,6 +183,56 @@ class StaffMatchController extends Controller
             'match' => $this->buildMatchOpsItem->handle($result['match']),
             'application' => $this->buildMatchOpsItem->applicationPayload($result['application']),
             'applyCap' => $result['applyCap'] ?? null,
+        ]);
+    }
+
+    public function notAFit(CandidateListingMatch $match): JsonResponse
+    {
+        $match->loadMissing('user');
+
+        if ($match->user === null || $match->user->role !== Role::User) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        try {
+            $updated = $this->markNotAFit->handle($match);
+        } catch (MatchNotRejectableException) {
+            return response()->json([
+                'code' => 'match_not_rejectable',
+                'message' => 'Only proposed or review matches can be marked not a fit.',
+            ], 409);
+        }
+
+        return response()->json([
+            'match' => $this->buildMatchOpsItem->handle($updated),
+        ]);
+    }
+
+    public function approveReview(CandidateListingMatch $match): JsonResponse
+    {
+        $match->loadMissing('user');
+
+        if ($match->user === null || $match->user->role !== Role::User) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        try {
+            $updated = $this->approveReview->handle($match);
+        } catch (MatchNotInReviewException) {
+            return response()->json([
+                'code' => 'match_not_in_review',
+                'message' => 'Only review matches can be approved to proposed.',
+            ], 409);
+        }
+
+        return response()->json([
+            'match' => $this->buildMatchOpsItem->handle($updated),
         ]);
     }
 

@@ -360,7 +360,8 @@ class MatchRunnerTest extends TestCase
             'province' => $complete ? 'BE' : null,
             'language' => $complete ? $language : null,
             'education' => $complete ? ($education ?? 'Abitur') : $education,
-            'desired_path' => $complete ? 'ausbildung' : null,
+            // either → ausbildung+job (dual study remains opt-in).
+            'desired_path' => $complete ? 'either' : null,
         ]);
 
         if ($approved) {

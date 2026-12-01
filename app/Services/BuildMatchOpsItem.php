@@ -2,11 +2,18 @@
 
 namespace App\Services;
 
+use App\Enums\ListingKind;
 use App\Models\Application;
 use App\Models\CandidateListingMatch;
+use App\Support\DetectListingPathType;
 
 class BuildMatchOpsItem
 {
+    public function __construct(
+        private readonly DetectListingPathType $detectPathType = new DetectListingPathType,
+    ) {
+    }
+
     /**
      * @return array{
      *     id: int,
@@ -25,6 +32,8 @@ class BuildMatchOpsItem
      *     listingCity: string|null,
      *     listingCountry: string|null,
      *     listingCategory: string|null,
+     *     listingKind: string|null,
+     *     listingPathType: string|null,
      *     userName: string|null,
      *     userEmail: string|null
      * }
@@ -36,6 +45,15 @@ class BuildMatchOpsItem
         $listing = $match->listing;
         $user = $match->user;
         $application = $match->application;
+
+        $listingKind = null;
+        $listingPathType = null;
+        if ($listing !== null) {
+            $listingKind = $listing->kind instanceof ListingKind
+                ? $listing->kind->value
+                : (is_string($listing->kind) ? $listing->kind : null);
+            $listingPathType = $this->detectPathType->handle($listing);
+        }
 
         return [
             'id' => $match->id,
@@ -54,6 +72,8 @@ class BuildMatchOpsItem
             'listingCity' => $listing?->city,
             'listingCountry' => $listing?->country,
             'listingCategory' => $listing?->category,
+            'listingKind' => $listingKind,
+            'listingPathType' => $listingPathType,
             'userName' => $user?->name,
             'userEmail' => $user?->email,
         ];

@@ -269,7 +269,7 @@ class CreateQueuedApplicationFromMatchTest extends TestCase
             'province' => 'BE',
             'language' => $language,
             'education' => 'Abitur',
-            'desired_path' => 'ausbildung',
+            'desired_path' => 'either',
         ]);
         $profile->approval = ApprovalStatus::Approved;
         $profile->approved_by = $approver->id;

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Casts\StringListCast;
 use App\Enums\ApprovalStatus;
 use App\Enums\ParseStatus;
+use App\Support\DetectListingPathType;
 use App\Support\EducationRequirement;
 use Database\Factories\ProfileFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -20,6 +21,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'language',
     'education',
     'desired_path',
+    'desired_path_types',
+    'exclusion_keywords',
     'preferred_occupation',
     'available_from',
     'availability_seasons',
@@ -31,6 +34,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'driving_licenses',
     'work_residence_note',
     'about',
+    'master_cv_body',
     'date_of_birth',
     'parse_status',
     'user_edited_fields',
@@ -46,13 +50,17 @@ class Profile extends Model
 
     public const DEFAULT_PRIORITIES = ['industry'];
 
-    public const DESIRED_PATHS = ['ausbildung', 'job', 'either'];
+    public const DESIRED_PATHS = ['ausbildung', 'job', 'dual_study', 'either'];
+
+    public const DESIRED_PATH_TYPES = DetectListingPathType::ALL;
 
     private const NAMED_FIELDS = [
         'industry',
         'language',
         'education',
         'desired_path',
+        'desired_path_types',
+        'exclusion_keywords',
         'preferred_occupation',
         'about',
         'date_of_birth',
@@ -80,6 +88,8 @@ class Profile extends Model
             'industry' => StringListCast::class,
             'city' => StringListCast::class,
             'province' => StringListCast::class,
+            'desired_path_types' => 'array',
+            'exclusion_keywords' => 'array',
             'parse_status' => ParseStatus::class,
             'user_edited_fields' => 'array',
             'priorities' => 'array',
@@ -95,6 +105,92 @@ class Profile extends Model
             'driving_licenses' => 'array',
             'date_of_birth' => 'date',
         ];
+    }
+
+    /**
+     * Allowed match path types. Dual study is opt-in (not implied by "either").
+     *
+     * @return list<string>
+     */
+    public function desiredPathTypes(): array
+    {
+        $stored = $this->normalizePathTypes($this->desired_path_types);
+        if ($stored !== []) {
+            return $stored;
+        }
+
+        return match ($this->desired_path) {
+            DetectListingPathType::AUSBILDUNG => [DetectListingPathType::AUSBILDUNG],
+            DetectListingPathType::JOB => [DetectListingPathType::JOB],
+            DetectListingPathType::DUAL_STUDY => [DetectListingPathType::DUAL_STUDY],
+            'either' => [DetectListingPathType::AUSBILDUNG, DetectListingPathType::JOB],
+            default => [],
+        };
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function exclusionKeywords(): array
+    {
+        $raw = is_array($this->exclusion_keywords) ? $this->exclusion_keywords : [];
+        $out = [];
+        foreach ($raw as $item) {
+            if (! is_string($item)) {
+                continue;
+            }
+            $trimmed = trim($item);
+            if ($trimmed === '' || in_array($trimmed, $out, true)) {
+                continue;
+            }
+            $out[] = $trimmed;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Sync scalar desired_path from multi-select types for older completeness gates.
+     *
+     * @param  list<string>  $types
+     */
+    public function syncDesiredPathFromTypes(array $types): void
+    {
+        $normalized = $this->normalizePathTypes($types);
+        $this->desired_path_types = $normalized === [] ? null : $normalized;
+
+        $this->desired_path = match (true) {
+            $normalized === [DetectListingPathType::AUSBILDUNG] => DetectListingPathType::AUSBILDUNG,
+            $normalized === [DetectListingPathType::JOB] => DetectListingPathType::JOB,
+            $normalized === [DetectListingPathType::DUAL_STUDY] => DetectListingPathType::DUAL_STUDY,
+            count($normalized) > 1 => 'either',
+            default => $this->desired_path,
+        };
+    }
+
+    /**
+     * @param  mixed  $raw
+     * @return list<string>
+     */
+    public function normalizePathTypes(mixed $raw): array
+    {
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($raw as $item) {
+            if (! is_string($item)) {
+                continue;
+            }
+            $value = trim($item);
+            if (! in_array($value, self::DESIRED_PATH_TYPES, true) || in_array($value, $out, true)) {
+                continue;
+            }
+            $out[] = $value;
+        }
+
+        return $out;
     }
 
     /**
@@ -322,6 +418,8 @@ class Profile extends Model
             'language' => $this->language,
             'education' => $this->education,
             'desired_path' => $this->desired_path,
+            'desired_path_types' => $this->desiredPathTypes(),
+            'exclusion_keywords' => $this->exclusionKeywords(),
             'preferred_occupation' => $this->preferred_occupation,
             'available_from' => $this->available_from?->format('Y-m-d'),
             'availability_seasons' => $this->availability_seasons ?? [],
@@ -333,6 +431,8 @@ class Profile extends Model
             'driving_licenses' => $this->driving_licenses ?? [],
             'work_residence_note' => $this->work_residence_note,
             'about' => $this->about,
+            // Boolean only — full master CV text is served via staff profile/cv/text.
+            'has_master_cv' => is_string($this->master_cv_body) && trim($this->master_cv_body) !== '',
             'date_of_birth' => $this->date_of_birth?->format('Y-m-d'),
             'complete' => $this->isComplete($cvAsset),
             'parse_status' => ($this->parse_status ?? ParseStatus::Unparsed)->value,

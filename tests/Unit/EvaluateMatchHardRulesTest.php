@@ -222,6 +222,46 @@ class EvaluateMatchHardRulesTest extends TestCase
         $this->assertSame(MatchHardSkipReason::Industry, $result['hard_skip_reason']);
     }
 
+    public function test_dual_study_title_fails_when_profile_wants_ausbildung_only(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->kind = 'ausbildung';
+        $listing->title = 'Duales Studium Online Marketing (B.A.)';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT', desiredPathTypes: ['ausbildung']),
+            $listing,
+        );
+
+        $this->assertFalse($result['eligible']);
+        $this->assertSame(MatchHardSkipReason::PathType, $result['hard_skip_reason']);
+    }
+
+    public function test_exclusion_keyword_fails_on_title(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->title = 'Fachinformatiker Marketing';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT', exclusionKeywords: ['marketing']),
+            $listing,
+        );
+
+        $this->assertFalse($result['eligible']);
+        $this->assertSame(MatchHardSkipReason::ExclusionKeyword, $result['hard_skip_reason']);
+    }
+
+    public function test_industry_unclear_when_category_null_and_profile_has_industries(): void
+    {
+        $rules = new EvaluateMatchHardRules;
+        $unclear = $rules->isIndustryUnclear(
+            $this->profile(industry: 'IT'),
+            HardRuleListings::make('categoryUnknown'),
+        );
+
+        $this->assertTrue($unclear);
+    }
+
     /**
      * @return array{eligible: bool, hard_skip_reason: ?MatchHardSkipReason}
      */
@@ -233,12 +273,16 @@ class EvaluateMatchHardRulesTest extends TestCase
     /**
      * @param  string|list<string>  $industry
      * @param  string|list<string>  $city
+     * @param  list<string>|null  $desiredPathTypes
+     * @param  list<string>|null  $exclusionKeywords
      */
     private function profile(
         string|array $industry,
         ?string $education = null,
         string|array $city = 'Berlin',
         string $language = 'de',
+        ?array $desiredPathTypes = null,
+        ?array $exclusionKeywords = null,
     ): Profile {
         return Profile::make([
             'industry' => $industry,
@@ -246,6 +290,9 @@ class EvaluateMatchHardRulesTest extends TestCase
             'province' => ['BE'],
             'language' => $language,
             'education' => $education,
+            'desired_path' => 'either',
+            'desired_path_types' => $desiredPathTypes,
+            'exclusion_keywords' => $exclusionKeywords,
         ]);
     }
 }

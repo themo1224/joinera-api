@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\MatchHardSkipReason;
 use App\Enums\MatchStatus;
 use App\Models\CandidateListingMatch;
 use App\Models\Listing;
@@ -42,13 +43,22 @@ class UpsertCandidateListingMatch
 
         $forceQueued = $existing !== null && $existing->force_queued_at !== null;
         $alreadyQueued = $existing !== null && $existing->status === MatchStatus::Queued;
+        $stickyNotAFit = $existing !== null
+            && $existing->status === MatchStatus::Skipped
+            && $existing->hard_skip_reason === MatchHardSkipReason::NotAFit;
 
-        if ($forceQueued || ($alreadyQueued && $hard['eligible'])) {
+        if ($stickyNotAFit) {
+            $status = MatchStatus::Skipped;
+            $hardSkipReason = MatchHardSkipReason::NotAFit;
+            $queuedAt = null;
+        } elseif ($forceQueued || ($alreadyQueued && $hard['eligible'])) {
             $status = MatchStatus::Queued;
             $hardSkipReason = null;
             $queuedAt = $existing->queued_at ?? now();
         } elseif ($hard['eligible']) {
-            $status = MatchStatus::Proposed;
+            $status = $this->hardRules->isIndustryUnclear($profile, $listing)
+                ? MatchStatus::Review
+                : MatchStatus::Proposed;
             $hardSkipReason = null;
             $queuedAt = null;
         } else {

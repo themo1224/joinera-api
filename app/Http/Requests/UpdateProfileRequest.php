@@ -58,6 +58,10 @@ class UpdateProfileRequest extends FormRequest
             'language' => ['sometimes', 'required', 'string', 'min:1', 'max:255'],
             'education' => ['sometimes', 'nullable', 'string', 'max:255'],
             'desired_path' => ['sometimes', 'nullable', 'string', Rule::in(Profile::DESIRED_PATHS)],
+            'desired_path_types' => ['sometimes', 'nullable', 'array', 'max:3'],
+            'desired_path_types.*' => ['required', 'string', Rule::in(Profile::DESIRED_PATH_TYPES)],
+            'exclusion_keywords' => ['sometimes', 'nullable', 'array', 'max:40'],
+            'exclusion_keywords.*' => ['required', 'string', 'min:1', 'max:80'],
             'preferred_occupation' => ['sometimes', 'nullable', 'string', 'max:255'],
             'available_from' => ['sometimes', 'nullable', 'date'],
             'availability_seasons' => ['sometimes', 'nullable', 'array', 'max:12'],
@@ -193,6 +197,38 @@ class UpdateProfileRequest extends FormRequest
         if ($this->exists('date_of_birth')) {
             $raw = $this->input('date_of_birth');
             $fields['date_of_birth'] = $raw === null || $raw === '' ? null : (string) $raw;
+        }
+
+        if ($this->exists('desired_path_types')) {
+            $types = (new Profile)->normalizePathTypes($this->input('desired_path_types'));
+            $fields['desired_path_types'] = $types === [] ? null : $types;
+            $fields['desired_path'] = match (true) {
+                $types === ['ausbildung'] => 'ausbildung',
+                $types === ['job'] => 'job',
+                $types === ['dual_study'] => 'dual_study',
+                count($types) > 1 => 'either',
+                default => $this->exists('desired_path')
+                    ? ($fields['desired_path'] ?? null)
+                    : null,
+            };
+        }
+
+        if ($this->exists('exclusion_keywords')) {
+            $raw = $this->input('exclusion_keywords');
+            $keywords = [];
+            if (is_array($raw)) {
+                foreach ($raw as $item) {
+                    if (! is_string($item)) {
+                        continue;
+                    }
+                    $trimmed = trim($item);
+                    if ($trimmed === '' || in_array($trimmed, $keywords, true)) {
+                        continue;
+                    }
+                    $keywords[] = $trimmed;
+                }
+            }
+            $fields['exclusion_keywords'] = $keywords === [] ? null : $keywords;
         }
 
         return $fields;

@@ -54,6 +54,11 @@ class BuildApplicantDirectoryItem
             'drivingLicenses' => $profile?->driving_licenses ?? [],
             'workResidenceNote' => (string) ($profile?->work_residence_note ?? ''),
             'about' => (string) ($profile?->about ?? ''),
+            'phone' => $profile?->phone,
+            'street' => $profile?->street,
+            'houseNumber' => $profile?->house_number,
+            'postalCode' => $profile?->postal_code,
+            'residenceCity' => $profile?->residence_city,
             'dateOfBirth' => $profile?->date_of_birth?->format('Y-m-d'),
             'documents' => $user->profileDocumentAssets
                 ->map(static fn ($asset): array => $asset->toPublicArray())

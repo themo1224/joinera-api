@@ -34,6 +34,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'driving_licenses',
     'work_residence_note',
     'about',
+    'phone',
+    'street',
+    'house_number',
+    'postal_code',
+    'residence_city',
     'master_cv_body',
     'date_of_birth',
     'parse_status',
@@ -63,6 +68,12 @@ class Profile extends Model
         'exclusion_keywords',
         'preferred_occupation',
         'about',
+        'work_residence_note',
+        'phone',
+        'street',
+        'house_number',
+        'postal_code',
+        'residence_city',
         'date_of_birth',
         'education_entries',
         'experiences',
@@ -119,13 +130,51 @@ class Profile extends Model
             return $stored;
         }
 
-        return match ($this->desired_path) {
+        return self::pathTypesFromDesiredPath(
+            is_string($this->desired_path) ? $this->desired_path : null,
+        );
+    }
+
+    /**
+     * Map legacy scalar desired_path to multi-select types.
+     *
+     * @return list<string>
+     */
+    public static function pathTypesFromDesiredPath(?string $desiredPath): array
+    {
+        return match ($desiredPath) {
             DetectListingPathType::AUSBILDUNG => [DetectListingPathType::AUSBILDUNG],
             DetectListingPathType::JOB => [DetectListingPathType::JOB],
             DetectListingPathType::DUAL_STUDY => [DetectListingPathType::DUAL_STUDY],
             'either' => [DetectListingPathType::AUSBILDUNG, DetectListingPathType::JOB],
             default => [],
         };
+    }
+
+    /**
+     * Human-readable German label for a path type (CV / prompts).
+     */
+    public static function labelForPathType(string $type): string
+    {
+        return match ($type) {
+            DetectListingPathType::AUSBILDUNG => 'Ausbildung',
+            DetectListingPathType::DUAL_STUDY => 'Duales Studium',
+            DetectListingPathType::JOB => 'Job',
+            default => $type,
+        };
+    }
+
+    /**
+     * Comma-joined labels for the profile's allowed path types.
+     */
+    public function desiredPathTypesLabel(): string
+    {
+        $labels = [];
+        foreach ($this->desiredPathTypes() as $type) {
+            $labels[] = self::labelForPathType($type);
+        }
+
+        return implode(', ', $labels);
     }
 
     /**
@@ -384,6 +433,65 @@ class Profile extends Model
     }
 
     /**
+     * Staff "edited" flags from an empty Save should not block CV/AI fill.
+     * Only protect fields that are both marked edited and currently non-empty.
+     */
+    public function shouldProtectFromParse(string $field): bool
+    {
+        if (! $this->isFieldEdited($field)) {
+            return false;
+        }
+
+        return $this->fieldHasParseContent($field);
+    }
+
+    public function fieldHasParseContent(string $field): bool
+    {
+        $current = $this->{$field} ?? null;
+
+        if (is_array($current)) {
+            return $current !== [];
+        }
+
+        if ($current instanceof \DateTimeInterface) {
+            return true;
+        }
+
+        if (is_string($current)) {
+            return trim($current) !== '';
+        }
+
+        return $current !== null;
+    }
+
+    /**
+     * @param  list<string>  $fields
+     */
+    public function clearEditedFlags(array $fields): void
+    {
+        if ($fields === []) {
+            return;
+        }
+
+        $remove = array_fill_keys($fields, true);
+        $this->user_edited_fields = array_values(array_filter(
+            $this->editedFields(),
+            static fn (string $field): bool => ! isset($remove[$field]),
+        ));
+    }
+
+    /**
+     * After a full education_entries replace, refresh the scalar education summary.
+     */
+    public function syncEducationFromEntries(): void
+    {
+        $highest = $this->highestEducationEntryLevel();
+        if ($highest !== null) {
+            $this->education = $highest;
+        }
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toOwnerArray(?CvAsset $cvAsset = null): array
@@ -431,6 +539,11 @@ class Profile extends Model
             'driving_licenses' => $this->driving_licenses ?? [],
             'work_residence_note' => $this->work_residence_note,
             'about' => $this->about,
+            'phone' => $this->phone,
+            'street' => $this->street,
+            'house_number' => $this->house_number,
+            'postal_code' => $this->postal_code,
+            'residence_city' => $this->residence_city,
             // Boolean only — full master CV text is served via staff profile/cv/text.
             'has_master_cv' => is_string($this->master_cv_body) && trim($this->master_cv_body) !== '',
             'date_of_birth' => $this->date_of_birth?->format('Y-m-d'),

@@ -16,6 +16,7 @@ use App\Http\Requests\StoreCvRequest;
 use App\Http\Requests\StoreProfileDocumentRequest;
 use App\Http\Requests\UpdateProfileRequest;
 use App\Models\Profile;
+use App\Models\ProfileDocumentAsset;
 use App\Models\User;
 use App\Services\AnalyzeApplicantDocumentsWithAi;
 use App\Services\CvStorage;
@@ -27,6 +28,7 @@ use App\Services\ParseProfileDocument;
 use App\Services\ProfileDocumentStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StaffProfileController extends Controller
@@ -37,6 +39,7 @@ class StaffProfileController extends Controller
         'education',
         'desired_path',
         'desired_path_types',
+        'preferred_occupation',
         'exclusion_keywords',
     ];
 
@@ -234,6 +237,55 @@ class StaffProfileController extends Controller
         ]);
     }
 
+    public function downloadDocument(User $user, string $kind): StreamedResponse|JsonResponse
+    {
+        if ($user->role !== Role::User) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        $documentKind = DocumentAssetKind::tryFrom($kind);
+        if ($documentKind !== DocumentAssetKind::Photo) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        $user->loadMissing('profileDocumentAssets');
+
+        /** @var ProfileDocumentAsset|null $asset */
+        $asset = $user->profileDocumentAssets
+            ->first(static function (ProfileDocumentAsset $row) use ($documentKind): bool {
+                $rowKind = $row->kind instanceof DocumentAssetKind
+                    ? $row->kind
+                    : DocumentAssetKind::tryFrom((string) $row->kind);
+
+                return $rowKind === $documentKind;
+            });
+
+        if ($asset === null || ! Storage::disk($asset->disk)->exists($asset->path)) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        $filename = $asset->original_name ?: ($documentKind->value.'-'.$user->id);
+        $mime = $asset->mime ?: 'application/octet-stream';
+
+        return Storage::disk($asset->disk)->response(
+            $asset->path,
+            $filename,
+            [
+                'Content-Type' => $mime,
+                'Content-Disposition' => 'inline; filename="'.$filename.'"',
+            ],
+        );
+    }
+
     public function storeDocument(StoreProfileDocumentRequest $request, User $user): JsonResponse
     {
         if ($user->role !== Role::User) {
@@ -249,11 +301,13 @@ class StaffProfileController extends Controller
         $ingestion = null;
         $parseError = null;
 
-        try {
-            $parsed = $this->parseProfileDocument->handleAsset($user, $asset);
-            $ingestion = $parsed['ingestion']->toStaffPayload();
-        } catch (CvUnreadableException $e) {
-            $parseError = $e->getMessage();
+        if ($kind->isParsable()) {
+            try {
+                $parsed = $this->parseProfileDocument->handleAsset($user, $asset);
+                $ingestion = $parsed['ingestion']->toStaffPayload();
+            } catch (CvUnreadableException $e) {
+                $parseError = $e->getMessage();
+            }
         }
 
         $user->load(['cvAsset', 'profileDocumentAssets']);

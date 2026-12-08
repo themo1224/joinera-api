@@ -19,6 +19,11 @@ class UpdateProfileRequest extends FormRequest
         'preferred_occupation',
         'work_residence_note',
         'about',
+        'phone',
+        'street',
+        'house_number',
+        'postal_code',
+        'residence_city',
     ];
 
     private const LABEL_LISTS = [
@@ -94,6 +99,11 @@ class UpdateProfileRequest extends FormRequest
             'driving_licenses.*' => ['string', 'max:32'],
             'work_residence_note' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'about' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'street' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'house_number' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'postal_code' => ['sometimes', 'nullable', 'string', 'max:32'],
+            'residence_city' => ['sometimes', 'nullable', 'string', 'max:255'],
             'date_of_birth' => ['sometimes', 'nullable', 'date'],
         ];
     }
@@ -211,6 +221,12 @@ class UpdateProfileRequest extends FormRequest
                     ? ($fields['desired_path'] ?? null)
                     : null,
             };
+        } elseif ($this->exists('desired_path')) {
+            // Scalar-only updates (e.g. CV ingestion) keep desired_path_types in sync.
+            $types = Profile::pathTypesFromDesiredPath(
+                is_string($fields['desired_path'] ?? null) ? $fields['desired_path'] : null,
+            );
+            $fields['desired_path_types'] = $types === [] ? null : $types;
         }
 
         if ($this->exists('exclusion_keywords')) {

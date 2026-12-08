@@ -10,7 +10,14 @@ use Illuminate\Http\Request;
 
 class ProfileController extends Controller
 {
-    private const MATCH_INPUT_FIELDS = ['industry', 'language', 'education', 'desired_path'];
+    private const MATCH_INPUT_FIELDS = [
+        'industry',
+        'language',
+        'education',
+        'desired_path',
+        'desired_path_types',
+        'preferred_occupation',
+    ];
 
     public function show(Request $request): JsonResponse
     {
@@ -45,7 +52,7 @@ class ProfileController extends Controller
     }
 
     /**
-     * @return array<string, string|null>
+     * @return array<string, string|list<mixed>|null>
      */
     private function matchInputSnapshot(Profile $profile): array
     {

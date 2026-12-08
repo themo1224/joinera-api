@@ -15,11 +15,30 @@ final class MissingInfoProfileTargets
     {
         $hay = mb_strtolower(trim($label));
 
-        if (preg_match('/\b(telefon|phone|handy|mobil|mobile|tel)\b/u', $hay) === 1) {
-            return ['about', 'work_residence_note'];
+        if (preg_match('/\b(telefon|phone|handy|mobil|mobile|tel|handynummer)\b/u', $hay) === 1) {
+            return ['phone'];
         }
-        if (preg_match('/\b(plz|zip|postcode|postal|stadt|city|adresse|address|stra[sß]e|street)\b/u', $hay) === 1) {
-            return ['about', 'work_residence_note'];
+        if (preg_match('/\b(plz|zip|postcode|postal|postleitzahl)\b/u', $hay) === 1) {
+            return ['postal_code'];
+        }
+        if (
+            (
+                preg_match('/\b(stadt|city|wohnort)\b/u', $hay) === 1
+                || preg_match('/(^|[^a-zäöüß])ort([^a-zäöüß]|$)/u', $hay) === 1
+            )
+            && preg_match('/\b(stra[sß]e|street|adresse|address|hausnummer|postleitzahl|plz|postal)\b/u', $hay) !== 1
+        ) {
+            return ['residence_city'];
+        }
+        if (preg_match('/\b(hausnummer|house\s*number|street\s*number)\b/u', $hay) === 1
+            && preg_match('/\b(stra[sß]e|street)\b/u', $hay) === 1) {
+            return ['street', 'house_number'];
+        }
+        if (preg_match('/\b(hausnummer|house\s*number|street\s*number)\b/u', $hay) === 1) {
+            return ['house_number'];
+        }
+        if (preg_match('/\b(adresse|address|stra[sß]e|street)\b/u', $hay) === 1) {
+            return ['street', 'house_number', 'postal_code', 'residence_city'];
         }
         if (preg_match('/\b(motivation|über\s*mich|ueber\s*mich|about|anschreiben|nachricht|mitteilung|bemerkung|message|kommentar)\b/u', $hay) === 1) {
             return ['about'];

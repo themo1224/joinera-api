@@ -72,6 +72,7 @@ class ProfileTest extends TestCase
             ->assertJsonPath('complete', true)
             ->assertJsonPath('education', 'Abitur')
             ->assertJsonPath('desired_path', 'ausbildung')
+            ->assertJsonPath('desired_path_types', ['ausbildung'])
             ->assertJsonPath('skills.0.name', 'Python')
             ->assertJsonPath('languages.0.language', 'Deutsch')
             ->assertJsonPath('cv', null);
@@ -405,6 +406,11 @@ class ProfileTest extends TestCase
                 'language' => 'de',
                 'education' => 'Bachelor',
                 'desired_path' => 'job',
+                'phone' => '+4917612345678',
+                'street' => 'Lindenstraße',
+                'house_number' => '14',
+                'postal_code' => '22529',
+                'residence_city' => 'Hamburg',
                 'experiences' => [
                     [
                         'title' => 'Werkstudent',
@@ -419,6 +425,11 @@ class ProfileTest extends TestCase
             ->assertJsonPath('language', 'de')
             ->assertJsonPath('education', 'Bachelor')
             ->assertJsonPath('desired_path', 'job')
+            ->assertJsonPath('phone', '+4917612345678')
+            ->assertJsonPath('street', 'Lindenstraße')
+            ->assertJsonPath('house_number', '14')
+            ->assertJsonPath('postal_code', '22529')
+            ->assertJsonPath('residence_city', 'Hamburg')
             ->assertJsonPath('experiences.0.title', 'Werkstudent')
             ->assertJsonPath('complete', true)
             ->assertJsonPath('parse_status', 'unparsed')

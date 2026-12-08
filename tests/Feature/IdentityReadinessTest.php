@@ -30,6 +30,20 @@ class IdentityReadinessTest extends TestCase
             ->assertJsonPath('reason', 'mailbox_provider_unset');
     }
 
+    public function test_mailbox_ready_without_site_identity_returns_ready(): void
+    {
+        $this->configureReadyEnvironment();
+
+        $user = User::factory()->create();
+        $this->createReadyMailbox($user);
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson('/api/v1/identity/readiness')
+            ->assertOk()
+            ->assertJsonPath('readiness', 'ready')
+            ->assertJsonPath('reason', 'ready');
+    }
+
     public function test_mailbox_ready_plus_healthy_unpaused_site_returns_ready(): void
     {
         $this->configureReadyEnvironment();
@@ -45,7 +59,7 @@ class IdentityReadinessTest extends TestCase
             ->assertJsonPath('reason', 'ready');
     }
 
-    public function test_mailbox_ready_and_all_sites_paused_returns_blocked(): void
+    public function test_mailbox_ready_and_all_sites_paused_still_returns_ready(): void
     {
         $this->configureReadyEnvironment();
 
@@ -56,11 +70,12 @@ class IdentityReadinessTest extends TestCase
         $identity->paused = true;
         $identity->save();
 
+        // Board SiteIdentity is optional for Mode B company-site apply.
         $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/identity/readiness')
             ->assertOk()
-            ->assertJsonPath('readiness', 'blocked')
-            ->assertJsonPath('reason', 'all_sites_paused');
+            ->assertJsonPath('readiness', 'ready')
+            ->assertJsonPath('reason', 'ready');
     }
 
     public function test_user_put_identity_readiness_is_405(): void
@@ -103,7 +118,6 @@ class IdentityReadinessTest extends TestCase
 
         $user = User::factory()->create();
         $this->createReadyMailbox($user);
-        $this->createHealthySiteIdentity($user);
 
         $staff = User::factory()->staff()->create();
 

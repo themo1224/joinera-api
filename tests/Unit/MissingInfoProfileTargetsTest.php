@@ -18,9 +18,16 @@ class MissingInfoProfileTargetsTest extends TestCase
 
     public function test_phone_and_unknown_targets(): void
     {
+        $this->assertSame(['phone'], MissingInfoProfileTargets::forLabel('Telefon'));
         $this->assertSame(
-            ['about', 'work_residence_note'],
-            MissingInfoProfileTargets::forLabel('Telefon'),
+            ['phone'],
+            MissingInfoProfileTargets::forLabel('Handynummer inkl. Länderkennung (z.B. +49) *'),
+        );
+        $this->assertSame(['postal_code'], MissingInfoProfileTargets::forLabel('Postleitzahl *'));
+        $this->assertSame(['residence_city'], MissingInfoProfileTargets::forLabel('Ort *'));
+        $this->assertSame(
+            ['street', 'house_number'],
+            MissingInfoProfileTargets::forLabel('Straße und Hausnummer *'),
         );
         $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Interessen'));
         $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Stärken'));
@@ -32,10 +39,10 @@ class MissingInfoProfileTargetsTest extends TestCase
 
     public function test_profile_href(): void
     {
-        $href = MissingInfoProfileTargets::profileHref(42, ['Telefon'], ['about', 'work_residence_note']);
+        $href = MissingInfoProfileTargets::profileHref(42, ['Telefon'], ['phone']);
         $this->assertStringStartsWith('/dashboard/applicants/42?', $href);
         $this->assertStringContainsString('need=Telefon', $href);
-        $this->assertStringContainsString('highlight=about', $href);
+        $this->assertStringContainsString('highlight=phone', $href);
     }
 
     public function test_prefers_form_plan_profile_targets(): void

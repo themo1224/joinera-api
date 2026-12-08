@@ -48,7 +48,10 @@ class IntakeTest extends TestCase
 
         $ausbildung = Listing::query()->where('external_id', 'ausbildung-1')->first();
         $this->assertNotNull($ausbildung);
-        $this->assertNull($ausbildung->apply_url);
+        $this->assertSame(
+            'https://karriere.tech-ag.example.test/ausbildung/1/bewerben',
+            $ausbildung->apply_url,
+        );
         $this->assertNull($ausbildung->description);
         $this->assertNull($ausbildung->language_requirement);
         $this->assertNull($ausbildung->education_requirement);
@@ -86,29 +89,41 @@ class IntakeTest extends TestCase
         $this->assertTrue($listing->posted_at->equalTo('2026-10-15 08:30:00'));
     }
 
-    public function test_upsert_listing_upgrades_board_apply_url_to_company_on_resee(): void
+    public function test_upsert_listing_drops_when_company_apply_url_missing(): void
     {
-        $upsert = $this->app->make(UpsertListing::class);
+        $this->expectException(\App\Exceptions\ListingDroppedException::class);
+        $this->expectExceptionMessage('no usable company apply URL');
 
-        $first = $upsert->handle('azubiyo', [
-            'external_id' => 'upgrade-1',
+        $this->app->make(UpsertListing::class)->handle('azubiyo', [
+            'external_id' => 'drop-board-only-1',
             'kind' => 'ausbildung',
             'title' => 'Kaufmann Büromanagement',
             'company' => 'Firma GmbH',
             'city' => 'Hamburg',
-            'url' => 'https://www.azubiyo.de/stellenanzeigen/upgrade-1/',
-            'apply_url' => 'https://www.azubiyo.de/stellenanzeigen/upgrade-1/bewerben/',
+            'url' => 'https://www.azubiyo.de/stellenanzeigen/drop-board-only-1/',
+            'apply_url' => 'https://www.azubiyo.de/stellenanzeigen/drop-board-only-1/bewerben/',
             'country' => 'DE',
         ]);
+    }
 
-        $this->assertNotNull($first);
-        $this->assertTrue($first['created']);
-        $this->assertSame(
-            'https://www.azubiyo.de/stellenanzeigen/upgrade-1/bewerben/',
-            $first['listing']->apply_url,
-        );
+    public function test_upsert_listing_upgrades_null_apply_url_to_company_on_resee(): void
+    {
+        $listing = Listing::query()->create([
+            'source' => 'azubiyo',
+            'external_id' => 'upgrade-1',
+            'fingerprint' => hash('sha256', 'upgrade-1'),
+            'kind' => ListingKind::Ausbildung,
+            'title' => 'Kaufmann Büromanagement',
+            'company' => 'Firma GmbH',
+            'city' => 'Hamburg',
+            'url' => 'https://www.azubiyo.de/stellenanzeigen/upgrade-1/',
+            'apply_url' => null,
+            'country' => 'DE',
+            'first_seen_at' => now()->subDay(),
+            'last_seen_at' => now()->subDay(),
+        ]);
 
-        $second = $upsert->handle('azubiyo', [
+        $second = $this->app->make(UpsertListing::class)->handle('azubiyo', [
             'external_id' => 'upgrade-1',
             'kind' => 'ausbildung',
             'title' => 'Kaufmann Büromanagement',
@@ -121,12 +136,13 @@ class IntakeTest extends TestCase
 
         $this->assertNotNull($second);
         $this->assertFalse($second['created']);
-        $listing = $second['listing']->fresh();
+        $this->assertTrue($listing->is($second['listing']));
+        $fresh = $second['listing']->fresh();
         $this->assertSame(
             'https://karriere.firma.example.test/jobs/upgrade-1/bewerben',
-            $listing->apply_url,
+            $fresh->apply_url,
         );
-        $this->assertSame('https://www.azubiyo.de/stellenanzeigen/upgrade-1/', $listing->url);
+        $this->assertSame('https://www.azubiyo.de/stellenanzeigen/upgrade-1/', $fresh->url);
     }
 
     public function test_upsert_listing_normalizes_bare_company_apply_url_to_https(): void
@@ -188,6 +204,7 @@ class IntakeTest extends TestCase
                         'company' => 'Klinik',
                         'city' => 'Hamburg',
                         'url' => 'https://example.test/c-1',
+                        'apply_url' => 'https://karriere.klinik.example.test/jobs/c-1/apply',
                         'country' => 'DE',
                     ],
                     [
@@ -197,6 +214,7 @@ class IntakeTest extends TestCase
                         'company' => 'Klinik',
                         'city' => 'Hamburg',
                         'url' => 'https://example.test/c-2',
+                        'apply_url' => 'https://karriere.klinik.example.test/jobs/c-2/apply',
                         'country' => 'DE',
                     ],
                 ],
@@ -352,6 +370,7 @@ class IntakeTest extends TestCase
                         'company' => 'Co',
                         'city' => 'Berlin',
                         'url' => 'https://example.test/ok',
+                        'apply_url' => 'https://karriere.co.example.test/jobs/ok-1/apply',
                         'country' => 'DE',
                     ],
                     [
@@ -362,6 +381,7 @@ class IntakeTest extends TestCase
                         'company' => 'Co',
                         'city' => 'Berlin',
                         'url' => 'https://example.test/bad',
+                        'apply_url' => 'https://karriere.co.example.test/jobs/bad-1/apply',
                         'country' => 'DE',
                         'site_identity_id' => 1,
                     ],

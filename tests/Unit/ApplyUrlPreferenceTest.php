@@ -80,6 +80,19 @@ class ApplyUrlPreferenceTest extends TestCase
         $this->assertFalse(ApplyUrlPreference::isBareHomepage('https://www.employer.de/jobs/1'));
         $this->assertTrue(ApplyUrlPreference::isWeakCompanyRoot('https://www.sbh-nordost.de/de'));
         $this->assertFalse(ApplyUrlPreference::isWeakCompanyRoot('https://www.sbh-nordost.de/karriere'));
+        $this->assertSame(
+            'weak_company_apply_url',
+            ApplyUrlPreference::companyApplyUrlIssue(
+                'azubiyo',
+                'https://www.ist-hochschule.de/dualer-bachelor-online-marketing-und-marketingmanagement?wid=16&wdid=459',
+            ),
+        );
+        $this->assertTrue(ApplyUrlPreference::isDualStudyMarketingLanding(
+            'https://www.ist-hochschule.de/dualer-bachelor-kommunikation-und-medienmanagement?wid=16&wdid=459',
+        ));
+        $this->assertFalse(ApplyUrlPreference::isDualStudyMarketingLanding(
+            'https://www.ist-hochschule.de/karriere/bewerbung',
+        ));
     }
 
     public function test_prefer_apply_url_picks_company_over_board(): void
@@ -180,5 +193,50 @@ class ApplyUrlPreferenceTest extends TestCase
         $this->assertNull(
             ApplyUrlPreference::companyApplyUrlIssue('arbeitsagentur.de', 'https://firma.example.test/jobs/apply'),
         );
+    }
+
+    public function test_static_download_apply_url_rejects_brochure_pdf(): void
+    {
+        $albbwPdf = 'https://www.albbw.de/fileadmin/user_upload/downloads/Flyer-und-Infomaterialien/Fachbroschuere_Berufliche_Ausbildung-web.pdf';
+
+        $this->assertTrue(ApplyUrlPreference::isStaticDownloadApplyUrl($albbwPdf));
+        $this->assertSame(
+            'static_download_apply_url',
+            ApplyUrlPreference::companyApplyUrlIssue('arbeitsagentur.de', $albbwPdf),
+        );
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl('arbeitsagentur.de', $albbwPdf));
+        $this->assertNull(ApplyUrlPreference::sanitizeStoredApplyUrl('arbeitsagentur.de', $albbwPdf));
+        $this->assertNull(
+            ApplyUrlPreference::companyApplyUrlIssue(
+                'arbeitsagentur.de',
+                'https://karriere.firma.test/jobs/1/apply',
+            ),
+        );
+    }
+
+    public function test_search_results_apply_url_rejects_niedersachsen_suchwort(): void
+    {
+        $niedersachsen = 'https://karriere.niedersachsen.de/Stellenangebote.html?typ=&berufsgruppen=&besoldungsentgeltgruppen=&suchwort=83075';
+
+        $this->assertTrue(ApplyUrlPreference::isSearchResultsApplyUrl($niedersachsen));
+        $this->assertSame(
+            'search_results_apply_url',
+            ApplyUrlPreference::companyApplyUrlIssue('ausbildung.de', $niedersachsen),
+        );
+        $this->assertFalse(ApplyUrlPreference::isUsableCompanyApplyUrl('ausbildung.de', $niedersachsen));
+    }
+
+    public function test_search_results_does_not_flag_concrete_job_urls(): void
+    {
+        $this->assertFalse(ApplyUrlPreference::isSearchResultsApplyUrl(
+            'https://emea3.recruitmentplatform.com/apply-app/pages/application-form?jobId=Q91FK026203F3',
+        ));
+        $this->assertNull(ApplyUrlPreference::companyApplyUrlIssue(
+            'ausbildung.de',
+            'https://emea3.recruitmentplatform.com/apply-app/pages/application-form?jobId=Q91FK026203F3',
+        ));
+        $this->assertFalse(ApplyUrlPreference::isSearchResultsApplyUrl(
+            'https://jobs.employer.example.test/Stellenangebote.html?jobId=42',
+        ));
     }
 }

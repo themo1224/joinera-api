@@ -235,7 +235,7 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
         $this->assertSame('Musteranbieter', $detail['company']);
         $this->assertSame('67071 Ludwigshafen am Rhein', $detail['city']);
         $this->assertSame($row['url'], $detail['url']);
-        $this->assertNull($detail['apply_url']);
+        $this->assertSame('https://www.anbieterhomepage.de/karriere/bewerbung', $detail['apply_url']);
         $this->assertNotSame('', $detail['description'] ?? '');
         $this->assertNotNull($detail['education_requirement']);
         $this->assertSame('DE', $detail['country']);
@@ -244,7 +244,9 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
 
     public function test_parse_detail_ausbildung_downgrades_homepage_only_apply_url_to_null(): void
     {
-        $fake = new FakeArbeitsagenturDeHttpClient;
+        $fake = (new FakeArbeitsagenturDeHttpClient)->withPathOverrides([
+            '/ausbildungsangebot/17885' => 'ausbildung_detail_homepage_only.json',
+        ]);
         $adapter = new ArbeitsagenturDeIntakeAdapter($fake);
 
         $detail = $adapter->parseDetail([
@@ -257,6 +259,30 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
         ]);
 
         $this->assertNull($detail['apply_url']);
+    }
+
+    public function test_upsert_drops_when_apply_url_is_homepage_only(): void
+    {
+        $fake = (new FakeArbeitsagenturDeHttpClient)->withPathOverrides([
+            '/ausbildungsangebot/17885' => 'ausbildung_detail_homepage_only.json',
+        ]);
+        $adapter = new ArbeitsagenturDeIntakeAdapter($fake);
+
+        $detail = $adapter->parseDetail([
+            'external_id' => '17885',
+            'url' => 'https://www.arbeitsagentur.de/ausbildungssuche/ausbildungsangebot/17885',
+            'title' => 'Physiotherapeut/in',
+            'company' => 'Musteranbieter',
+            'city' => '67071 Ludwigshafen am Rhein',
+            'kind' => 'ausbildung',
+        ]);
+
+        $this->assertNull($detail['apply_url']);
+
+        $this->expectException(\App\Exceptions\ListingDroppedException::class);
+        $this->expectExceptionMessage('no usable company apply URL');
+
+        $this->app->make(UpsertListing::class)->handle('arbeitsagentur.de', $detail);
     }
 
     public function test_parse_detail_education_requirement_null_when_absent(): void

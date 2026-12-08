@@ -32,7 +32,14 @@ class AzubiyoExternalApplyResolver
 
             // Easy-Apply / email / post stay on-board; only the external exit path.
             if (preg_match('#/bewerben/?$#i', $path) !== 1) {
-                return null;
+                $derived = $this->boardBewerbenExitUrl($applyUrl);
+
+                if ($derived === null) {
+                    return null;
+                }
+
+                $applyUrl = $derived;
+                $path = parse_url($applyUrl, PHP_URL_PATH) ?: '';
             }
 
             try {
@@ -138,6 +145,38 @@ class AzubiyoExternalApplyResolver
      *
      * @return 'company'|'board'|'missing'
      */
+    /**
+     * Derive Azubiyo /stellenanzeigen/…/bewerben/ from a board detail URL (no company URL stored yet).
+     */
+    public function boardBewerbenExitUrl(?string $url): ?string
+    {
+        $normalized = ApplyUrlPreference::normalizeHttpUrl($url);
+
+        if ($normalized === null || ! ApplyUrlPreference::isBoardHost('azubiyo', $normalized)) {
+            return null;
+        }
+
+        $path = (string) (parse_url($normalized, PHP_URL_PATH) ?: '');
+
+        if (preg_match('#/bewerben/?$#i', $path) === 1) {
+            return $normalized;
+        }
+
+        if (preg_match('#^(.*?/stellenanzeigen/[^/]+)/?$#i', $path, $matches) !== 1) {
+            return null;
+        }
+
+        $parts = parse_url($normalized);
+
+        if (! is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return null;
+        }
+
+        $exitPath = rtrim($matches[1], '/').'/bewerben/';
+
+        return $parts['scheme'].'://'.$parts['host'].$exitPath;
+    }
+
     public function upgradeListingApplyUrl(Listing $listing): string
     {
         $current = $listing->apply_url ?: $listing->url;
@@ -148,7 +187,17 @@ class AzubiyoExternalApplyResolver
             return $target;
         }
 
-        $resolved = $this->resolve(is_string($current) ? $current : null);
+        $resolveFrom = is_string($current) ? $current : null;
+
+        if ($resolveFrom !== null) {
+            $exit = $this->boardBewerbenExitUrl($resolveFrom);
+
+            if ($exit !== null) {
+                $resolveFrom = $exit;
+            }
+        }
+
+        $resolved = $this->resolve($resolveFrom);
 
         if (
             $resolved === null

@@ -78,11 +78,113 @@ class ApplyUrlPreference
             return 'homepage_only_apply_url';
         }
 
+        if (self::isSearchResultsApplyUrl($normalized)) {
+            return 'search_results_apply_url';
+        }
+
         if (self::isWeakCompanyRoot($normalized)) {
             return 'weak_company_apply_url';
         }
 
+        if (self::isDualStudyMarketingLanding($normalized)) {
+            return 'weak_company_apply_url';
+        }
+
+        if (self::isStaticDownloadApplyUrl($normalized)) {
+            return 'static_download_apply_url';
+        }
+
         return null;
+    }
+
+    /**
+     * Dual-study program marketing pages (e.g. IST-Hochschule dualer-bachelor) — no Mode B form.
+     * Azubiyo often exits to these landings; Staff cookie_wall is the wrong residual.
+     */
+    public static function isDualStudyMarketingLanding(?string $url): bool
+    {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null) {
+            return false;
+        }
+
+        $host = strtolower((string) (parse_url($normalized, PHP_URL_HOST) ?: ''));
+        $path = strtolower((string) (parse_url($normalized, PHP_URL_PATH) ?: ''));
+        $query = (string) (parse_url($normalized, PHP_URL_QUERY) ?: '');
+        $hay = $path.'?'.$query;
+
+        // Real apply/career paths stay eligible.
+        if (preg_match(self::APPLY_PATH_HINT_RE, $hay) === 1) {
+            return false;
+        }
+
+        // IST-Hochschule dual bachelor program pages (apps 6/7/8 cookie_wall cohort).
+        if (
+            ($host === 'ist-hochschule.de' || str_ends_with($host, '.ist-hochschule.de'))
+            && preg_match('#/dualer-bachelor#', $path) === 1
+        ) {
+            return true;
+        }
+
+        // Generic dual-study marketing landing without apply-path hints.
+        return preg_match('#/(dualer-bachelor|duales-studium)(/|$)#', $path) === 1;
+    }
+
+    /**
+     * Brochure / CMS download assets (PDF, fileadmin uploads) — not an apply form.
+     */
+    public static function isStaticDownloadApplyUrl(?string $url): bool
+    {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null) {
+            return false;
+        }
+
+        $path = strtolower((string) (parse_url($normalized, PHP_URL_PATH) ?: ''));
+
+        if (preg_match('/\.(pdf|docx?|xlsx?|pptx?|zip)(?:$|[?#])/i', $path) === 1) {
+            return true;
+        }
+
+        return preg_match('#/(fileadmin|user_upload|downloads)(/|$)#i', $path) === 1;
+    }
+
+    /**
+     * Portal search / Stellenangebote index pages (e.g. Niedersachsen ?suchwort=…) — not a form.
+     */
+    public static function isSearchResultsApplyUrl(?string $url): bool
+    {
+        $normalized = self::normalizeHttpUrl($url);
+
+        if ($normalized === null) {
+            return false;
+        }
+
+        $path = strtolower((string) (parse_url($normalized, PHP_URL_PATH) ?: ''));
+        $query = (string) (parse_url($normalized, PHP_URL_QUERY) ?: '');
+        parse_str($query, $params);
+
+        if (self::hasConcreteJobParam($params)) {
+            return false;
+        }
+
+        $basename = basename($path);
+        $isListingIndex = preg_match(
+            '/^(stellenangebote|jobboerse|jobsuche|stellenmarkt|search|suche)(\.html?)?$/i',
+            $basename,
+        ) === 1;
+
+        $hasSearchQuery = self::hasSearchQueryParam($params);
+
+        if ($isListingIndex && ($hasSearchQuery || $query !== '')) {
+            return true;
+        }
+
+        $segments = array_values(array_filter(explode('/', trim($path, '/')), static fn (string $s): bool => $s !== ''));
+
+        return $hasSearchQuery && count($segments) <= 1;
     }
 
     /**
@@ -119,6 +221,21 @@ class ApplyUrlPreference
 
         if (count($segments) > 1) {
             return false;
+        }
+
+        parse_str($query, $params);
+
+        if ($query !== '' && self::hasConcreteJobParam($params)) {
+            return false;
+        }
+
+        if (count($segments) === 1) {
+            $segment = $segments[0];
+
+            // Long hyphenated slugs (e.g. dual-study landing pages) are job pages, not /de roots.
+            if (strlen($segment) >= 20 && substr_count($segment, '-') >= 2) {
+                return false;
+            }
         }
 
         return preg_match(self::APPLY_PATH_HINT_RE, $path.'?'.$query) !== 1;
@@ -254,5 +371,67 @@ class ApplyUrlPreference
         }
 
         return strtolower($host);
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     */
+    private static function hasConcreteJobParam(array $params): bool
+    {
+        $concreteKeys = [
+            'jobid',
+            'job_id',
+            'stelleid',
+            'stelle_id',
+            'vacancyid',
+            'vacancy_id',
+            'positionid',
+            'position_id',
+            'requisitionid',
+            'postingid',
+            'wid',
+            'wdid',
+            'jp',
+        ];
+
+        foreach ($params as $key => $value) {
+            if (! in_array(strtolower((string) $key), $concreteKeys, true)) {
+                continue;
+            }
+
+            if (is_string($value) && trim($value) !== '') {
+                return true;
+            }
+
+            if (is_numeric($value)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     */
+    private static function hasSearchQueryParam(array $params): bool
+    {
+        $searchKeys = ['suchwort', 'search', 'query', 'q', 'fulltext', 'keywords', 'keyword', 'suche'];
+
+        foreach ($params as $key => $value) {
+            if (! in_array(strtolower((string) $key), $searchKeys, true)) {
+                continue;
+            }
+
+            if (is_string($value) && trim($value) !== '') {
+                return true;
+            }
+
+            if (is_numeric($value)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -70,7 +70,7 @@ class FixtureSiteIntakeAdapter implements SiteIntakeAdapter
                 'company' => 'Tech AG',
                 'city' => 'Munich',
                 'url' => 'https://example.test/ausbildung/1',
-                'apply_url' => null,
+                'apply_url' => 'https://karriere.tech-ag.example.test/ausbildung/1/bewerben',
                 'description' => null,
                 'language_requirement' => null,
                 'education_requirement' => null,

@@ -173,7 +173,8 @@ class AzubiyoIntakeAdapterTest extends TestCase
         $this->assertNotSame('', $detail['city'] ?? '');
         $this->assertSame($listItem['url'], $detail['url']);
         $this->assertStringStartsWith('https://', $detail['apply_url'] ?? '');
-        $this->assertStringContainsString('bewerben', $detail['apply_url']);
+        $this->assertStringContainsString('karriere.firma.example.test', $detail['apply_url']);
+        $this->assertStringNotContainsString('azubiyo.de', $detail['apply_url']);
         $this->assertNotSame($detail['url'], $detail['apply_url']);
         $this->assertNotSame('', $detail['description'] ?? '');
         $this->assertNull($detail['language_requirement']);
@@ -285,6 +286,29 @@ class AzubiyoIntakeAdapterTest extends TestCase
         ]);
 
         $this->assertNull($detail['apply_url']);
+    }
+
+    public function test_upsert_drops_when_company_apply_url_unresolved(): void
+    {
+        $listingUrl = 'https://www.azubiyo.de/stellenanzeigen/ausbildung-kaufmann_beispiel_83c77e3c/';
+        $fake = (new FakeAzubiyoHttpClient)->withPathOverrides([
+            '83c77e3c' => 'detail_board_bewerben_only.html',
+            '/bewerben' => 'search_page_1.html',
+        ]);
+        $adapter = new AzubiyoIntakeAdapter($fake);
+        $detail = $adapter->parseDetail([
+            'external_id' => '83c77e3c',
+            'url' => $listingUrl,
+            'title' => 'Ausbildung Kaufmann (m/w/d)',
+            'company' => 'Beispiel GmbH',
+            'city' => '20095 Hamburg',
+            'kind' => 'ausbildung',
+        ]);
+
+        $this->expectException(ListingDroppedException::class);
+        $this->expectExceptionMessage('no usable company apply URL');
+
+        $this->app->make(UpsertListing::class)->handle('azubiyo', $detail);
     }
 
     public function test_parse_detail_drops_expired_board_listing(): void

@@ -182,9 +182,13 @@ class AzubiyoIntakeAdapter implements SiteIntakeAdapter
             ?? $this->firstText($xpath, $dom, '//*[@data-azy-description]');
 
         $education = $this->extractEducationRequirement($jobPosting, $xpath, $dom);
-        $applyUrl = $this->externalApplyResolver->resolve(
-            $this->extractApplyUrl($xpath, $dom, $url),
-        );
+        $rawApplyUrl = $this->extractApplyUrl($xpath, $dom, $url);
+
+        if ($rawApplyUrl === null) {
+            $rawApplyUrl = $this->externalApplyResolver->boardBewerbenExitUrl($url);
+        }
+
+        $applyUrl = $this->externalApplyResolver->resolve($rawApplyUrl);
 
         // Final company apply_url already 404/410 → never enter listings as applyable.
         if (

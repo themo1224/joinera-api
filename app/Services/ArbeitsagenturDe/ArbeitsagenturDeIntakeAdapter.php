@@ -391,6 +391,7 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
         $applyUrl = ApplyUrlPreference::preferStrongCompanyApplyUrl(
             'arbeitsagentur.de',
             $homepageUrl,
+            $this->firstExternalHttpUrlInText($this->nonEmptyString($angebot['inhalt'] ?? null)),
         );
 
         return [
@@ -628,5 +629,32 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
         $text = trim((string) $value);
 
         return $text !== '' ? $text : null;
+    }
+
+    private function firstExternalHttpUrlInText(?string $html): ?string
+    {
+        if ($html === null || $html === '') {
+            return null;
+        }
+
+        if (preg_match_all('#https?://[^\s<>"\'\)]+#i', $html, $matches) !== 1) {
+            return null;
+        }
+
+        foreach ($matches[0] as $candidate) {
+            $candidate = rtrim($candidate, '.,;');
+
+            if (ApplyUrlPreference::isBoardHost('arbeitsagentur.de', $candidate)) {
+                continue;
+            }
+
+            $normalized = ApplyUrlPreference::sanitizeStoredApplyUrl('arbeitsagentur.de', $candidate);
+
+            if ($normalized !== null) {
+                return $normalized;
+            }
+        }
+
+        return null;
     }
 }

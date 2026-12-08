@@ -131,4 +131,104 @@ class StaffDocumentIngestionTest extends TestCase
             ->assertStatus(422)
             ->assertJsonPath('code', 'validation_failed');
     }
+
+    public function test_staff_can_upload_photo_slot_without_parsing(): void
+    {
+        Storage::fake('local');
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User, 'name' => 'Photo Candidate']);
+
+        $response = $this->actingAs($staff, 'sanctum')
+            ->post("/api/v1/users/{$candidate->id}/profile/documents", [
+                'kind' => 'photo',
+                'document' => UploadedFile::fake()->image('headshot.jpg', 200, 200),
+            ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('uploaded_document.kind', 'photo')
+            ->assertJsonPath('ingestion', null)
+            ->assertJsonPath('parse_error', null);
+
+        $this->assertDatabaseHas('profile_document_assets', [
+            'user_id' => $candidate->id,
+            'kind' => 'photo',
+        ]);
+    }
+
+    public function test_staff_photo_rejects_pdf(): void
+    {
+        Storage::fake('local');
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->post("/api/v1/users/{$candidate->id}/profile/documents", [
+                'kind' => 'photo',
+                'document' => UploadedFile::fake()->create('photo.pdf', 100, 'application/pdf'),
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['document']);
+    }
+
+    public function test_staff_can_download_uploaded_photo(): void
+    {
+        Storage::fake('local');
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User, 'name' => 'Photo Candidate']);
+
+        $this->actingAs($staff, 'sanctum')
+            ->post("/api/v1/users/{$candidate->id}/profile/documents", [
+                'kind' => 'photo',
+                'document' => UploadedFile::fake()->image('headshot.jpg', 200, 200),
+            ])
+            ->assertCreated();
+
+        $this->actingAs($staff, 'sanctum')
+            ->get("/api/v1/users/{$candidate->id}/profile/documents/photo")
+            ->assertOk()
+            ->assertHeader('content-type', 'image/jpeg');
+    }
+
+    public function test_staff_photo_download_404_when_missing(): void
+    {
+        Storage::fake('local');
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->get("/api/v1/users/{$candidate->id}/profile/documents/photo")
+            ->assertNotFound()
+            ->assertJsonPath('code', 'not_found');
+    }
+
+    public function test_staff_photo_download_404_for_non_photo_kind(): void
+    {
+        Storage::fake('local');
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $candidate = User::factory()->create(['role' => Role::User]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->post("/api/v1/users/{$candidate->id}/profile/documents", [
+                'kind' => 'passport',
+                'document' => UploadedFile::fake()->create('passport.pdf', 100, 'application/pdf'),
+            ])
+            ->assertCreated();
+
+        $this->actingAs($staff, 'sanctum')
+            ->get("/api/v1/users/{$candidate->id}/profile/documents/passport")
+            ->assertNotFound()
+            ->assertJsonPath('code', 'not_found');
+    }
+
+    public function test_staff_photo_download_404_for_staff_user(): void
+    {
+        Storage::fake('local');
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $otherStaff = User::factory()->create(['role' => Role::Staff]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->get("/api/v1/users/{$otherStaff->id}/profile/documents/photo")
+            ->assertNotFound()
+            ->assertJsonPath('code', 'not_found');
+    }
 }

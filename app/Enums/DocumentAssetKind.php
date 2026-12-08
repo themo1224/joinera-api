@@ -7,6 +7,7 @@ enum DocumentAssetKind: string
     case Passport = 'passport';
     case LanguageCert = 'language_cert';
     case EducationCert = 'education_cert';
+    case Photo = 'photo';
 
     /**
      * @return list<string>
@@ -17,5 +18,11 @@ enum DocumentAssetKind: string
             static fn (self $kind): string => $kind->value,
             self::cases(),
         );
+    }
+
+    /** Kinds that AI/OCR document parse may run on after upload. */
+    public function isParsable(): bool
+    {
+        return $this !== self::Photo;
     }
 }

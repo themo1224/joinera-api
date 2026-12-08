@@ -7,6 +7,7 @@ use App\Exceptions\LlmRequestException;
 use App\Models\Listing;
 use App\Models\Profile;
 use App\Support\AiTask;
+use App\Support\GeneratedDocCompleteness;
 use App\Support\GeneratedDocText;
 use App\Support\ProfilePromptContext;
 
@@ -27,39 +28,63 @@ class GenerateCvText
             $description = mb_substr($description, 0, $maxChars).'…';
         }
 
+        $maxTokens = max(200, (int) config('joinera.docs.cv_about_max_tokens', 800));
+
         $userPrompt = implode("\n", [
-            'Schreibe nur den Profil-/Über-mich-Absatz für einen Lebenslauf auf Deutsch (3–5 Sätze).',
-            'Passe den Ton an die Stellenkategorie an. Keine Abschnittsüberschriften, keine Aufzählungen.',
-            'Nutze die strukturierten Profildaten. Erfinde keine Abschlüsse, Arbeitgeber oder Sprachen.',
-            'Keine Markdown-Codeblöcke, keine Preis- oder Zahlungsangaben.',
+            'Write only the profile / About-me paragraph for a CV, in German.',
+            'Exactly 3–5 complete sentences. The last sentence MUST end with a period, exclamation mark, or question mark.',
+            'Match the tone to the job category. No section headings, no bullet lists.',
+            'Use the structured profile data. Do not invent degrees, employers, or languages.',
+            'No Markdown code blocks, no price or payment mentions. NEVER stop mid-sentence.',
+            'Output language: German only.',
             '',
             ...ProfilePromptContext::lines($profile),
             '',
-            'Zielstelle:',
-            '- Titel: '.($listing->title ?? ''),
-            '- Unternehmen: '.($listing->company ?? ''),
-            '- Kategorie: '.($listing->category ?? ''),
-            '- Beschreibung:',
+            'Target job:',
+            '- Title: '.($listing->title ?? ''),
+            '- Company: '.($listing->company ?? ''),
+            '- Category: '.($listing->category ?? ''),
+            '- Description:',
             $description,
         ]);
 
-        $result = $this->llm->chat([
+        $messages = [
             [
                 'role' => 'system',
-                'content' => 'Du schreibst kurze deutsche Profiltexte für Lebensläufe. Antworte nur mit dem Absatz.',
+                'content' => 'You write short, complete German CV About-me paragraphs. Reply with the paragraph only. NEVER truncate mid-sentence.',
             ],
             [
                 'role' => 'user',
                 'content' => $userPrompt,
             ],
-        ], [
+        ];
+
+        $result = $this->llm->chat($messages, [
             'task' => AiTask::GENERATE_CV_TEXT,
             'temperature' => 0.3,
-            'max_tokens' => 500,
+            'max_tokens' => $maxTokens,
         ]);
 
+        if (! GeneratedDocCompleteness::isComplete($result->content, $result->finishReason)) {
+            $result = $this->llm->chat($messages, [
+                'task' => AiTask::GENERATE_CV_TEXT,
+                'temperature' => 0.2,
+                'max_tokens' => min(2000, $maxTokens * 2),
+            ]);
+        }
+
+        $text = trim($result->content);
+        if ($text === '' || ! GeneratedDocCompleteness::isComplete($text, $result->finishReason)) {
+            throw new LlmRequestException(
+                'CV about text was truncated or incomplete.',
+                null,
+                null,
+                retryable: true,
+            );
+        }
+
         return new GeneratedDocText(
-            text: trim($result->content),
+            text: $text,
             model: $result->model,
             usage: $result->usage,
         );

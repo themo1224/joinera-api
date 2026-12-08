@@ -7,11 +7,21 @@ use App\Exceptions\LlmRequestException;
 use App\Models\Listing;
 use App\Models\Profile;
 use App\Support\AiTask;
+use App\Support\GeneratedDocCompleteness;
 use App\Support\GeneratedDocText;
 use App\Support\ProfilePromptContext;
 
 class GenerateCoverLetterText
 {
+    private const COVER_CLOSINGS = [
+        'Mit freundlichen Grüßen',
+        'Mit freundlichen Grüssen',
+        'Freundliche Grüße',
+        'Freundliche Grüsse',
+        'Mit besten Grüßen',
+        'Mit besten Grüsse',
+    ];
+
     public function __construct(
         private readonly LlmClient $llm,
     ) {}
@@ -27,42 +37,77 @@ class GenerateCoverLetterText
             $description = mb_substr($description, 0, $maxChars).'…';
         }
 
+        $maxTokens = max(400, (int) config('joinera.docs.cover_letter_max_tokens', 1800));
+
         $userPrompt = implode("\n", [
-            'Erstelle ein kurzes, professionelles Anschreiben auf Deutsch für diese Bewerbung.',
-            'Nur Fließtext, keine Markdown-Überschriften, keine Preis- oder Zahlungsangaben.',
-            'Nutze die strukturierten Profildaten. Erfinde keine Fakten.',
+            'Write a complete, professional German cover letter (Anschreiben) for this application.',
+            'Structure MUST: (1) salutation, (2) 2–3 short paragraphs on motivation/fit/contribution, (3) closing with exactly „Mit freundlichen Grüßen“.',
+            'Length: 180–280 German words. Every sentence MUST end completely. NEVER stop mid-word or mid-sentence.',
+            'Plain prose only — no subject line, no heading, no name under the closing, no Markdown.',
+            'Use the structured profile data. Do not invent facts, degrees, employers, or languages.',
+            'No price or payment mentions.',
+            'Output language: German only.',
             '',
             ...ProfilePromptContext::lines($profile),
             '',
-            'Stelle:',
-            '- Titel: '.($listing->title ?? ''),
-            '- Unternehmen: '.($listing->company ?? ''),
-            '- Kategorie: '.($listing->category ?? ''),
-            '- Stadt: '.($listing->city ?? ''),
-            '- Quelle: '.($listing->source ?? ''),
-            '- Beschreibung:',
+            'Target job:',
+            '- Title: '.($listing->title ?? ''),
+            '- Company: '.($listing->company ?? ''),
+            '- Category: '.($listing->category ?? ''),
+            '- City: '.($listing->city ?? ''),
+            '- Source: '.($listing->source ?? ''),
+            '- Description:',
             $description,
         ]);
 
-        $result = $this->llm->chat([
+        $messages = [
             [
                 'role' => 'system',
-                'content' => 'Du schreibst deutsche Bewerbungsanschreiben. Antworte nur mit dem Anschreibentext.',
+                'content' => 'You write complete German job application cover letters. Reply with the finished letter text only, including the closing formula. NEVER truncate.',
             ],
             [
                 'role' => 'user',
                 'content' => $userPrompt,
             ],
-        ], [
+        ];
+
+        $result = $this->llm->chat($messages, [
             'task' => AiTask::GENERATE_COVER_LETTER,
             'temperature' => 0.4,
-            'max_tokens' => 900,
+            'max_tokens' => $maxTokens,
         ]);
 
+        if (! $this->isCoverComplete($result->content, $result->finishReason)) {
+            $result = $this->llm->chat($messages, [
+                'task' => AiTask::GENERATE_COVER_LETTER,
+                'temperature' => 0.3,
+                'max_tokens' => min(4000, $maxTokens * 2),
+            ]);
+        }
+
+        $text = trim($result->content);
+        if ($text === '' || ! $this->isCoverComplete($text, $result->finishReason)) {
+            throw new LlmRequestException(
+                'Cover letter text was truncated or incomplete.',
+                null,
+                null,
+                retryable: true,
+            );
+        }
+
         return new GeneratedDocText(
-            text: trim($result->content),
+            text: $text,
             model: $result->model,
             usage: $result->usage,
+        );
+    }
+
+    private function isCoverComplete(string $text, ?string $finishReason): bool
+    {
+        return GeneratedDocCompleteness::isCoverComplete(
+            $text,
+            $finishReason,
+            self::COVER_CLOSINGS,
         );
     }
 }

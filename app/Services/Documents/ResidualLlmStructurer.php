@@ -11,6 +11,10 @@ use App\Support\AiTask;
  */
 final class ResidualLlmStructurer
 {
+    private const MAX_TEXT_CHARS = 12000;
+
+    private const MAX_TOKENS = 4096;
+
     public function __construct(private readonly LlmClient $llm)
     {
     }
@@ -35,16 +39,17 @@ final class ResidualLlmStructurer
             return ['status' => 'skipped', 'fields' => []];
         }
 
-        if (mb_strlen($trimmed) > 3500) {
-            $trimmed = mb_substr($trimmed, 0, 3500);
+        if (mb_strlen($trimmed) > self::MAX_TEXT_CHARS) {
+            $trimmed = mb_substr($trimmed, 0, self::MAX_TEXT_CHARS);
         }
 
         $prompt = <<<'PROMPT'
 Extract Joinera profile fields from the CV/certificate text. Return ONLY compact JSON with keys among:
-suggested_name, date_of_birth, preferred_occupation, about, education, education_entries, experiences, skills, languages, driving_licenses, desired_path.
+suggested_name, date_of_birth, preferred_occupation, about, work_residence_note, education, education_entries, experiences, skills, languages, driving_licenses, desired_path.
 Use suggested_name for the applicant full name when present (name is accepted as an alias).
 Use ISO date YYYY-MM-DD for date_of_birth when present.
 Use CEFR levels A1-C2 or native for languages[].level.
+work_residence_note: short note on work permit / residence / visa status when the text states it.
 
 experiences: list of {title, organization, start, end, current, description}. Extract every work/praktikum entry supported by the text (German Lebenslauf date layouts included). Never fabricate employers or date ranges; omit an experience rather than inventing employer/dates.
 
@@ -61,7 +66,7 @@ PROMPT;
             ], [
                 'task' => AiTask::RESIDUAL_LLM,
                 'temperature' => 0,
-                'max_tokens' => 1200,
+                'max_tokens' => self::MAX_TOKENS,
             ]);
         } catch (LlmRequestException) {
             return ['status' => 'failed', 'fields' => []];

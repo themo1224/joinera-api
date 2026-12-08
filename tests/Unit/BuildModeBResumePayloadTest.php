@@ -76,6 +76,78 @@ class BuildModeBResumePayloadTest extends TestCase
         $this->assertTrue($resume['submit_clicked']);
     }
 
+    public function test_cold_starts_after_exhausted_confirm_only_loop(): void
+    {
+        $application = $this->makeApplication();
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'confirmation_not_found',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'resume' => [
+                    'enabled' => true,
+                    'mode' => 'confirm_only',
+                    'from_attempt_id' => 99,
+                    'submit_guard' => true,
+                ],
+                'answers_all' => [],
+                'steps' => [],
+            ],
+        ]);
+
+        $this->assertNull((new BuildModeBResumePayload)->forApplication($application));
+    }
+
+    public function test_cold_starts_after_confirm_only_form_validation(): void
+    {
+        $application = $this->makeApplication();
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'form_validation',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'resume' => [
+                    'enabled' => true,
+                    'mode' => 'confirm_only',
+                    'from_attempt_id' => 100,
+                    'submit_guard' => true,
+                ],
+                'answers_all' => [],
+                'steps' => [],
+            ],
+        ]);
+
+        $this->assertNull((new BuildModeBResumePayload)->forApplication($application));
+    }
+
+    public function test_form_still_open_prefers_mid_flow_over_confirm_only(): void
+    {
+        $application = $this->makeApplication();
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'form_still_open',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'answers_all' => [
+                    ['field_id' => 'email', 'status' => 'mapped', 'value' => 'a@b.test'],
+                ],
+                'steps' => [
+                    ['step' => 1, 'action' => 'final_submit', 'url' => 'https://jobs.example/apply'],
+                ],
+            ],
+        ]);
+
+        $resume = (new BuildModeBResumePayload)->forApplication($application);
+
+        $this->assertNotNull($resume);
+        $this->assertSame('mid_flow', $resume['mode']);
+        $this->assertFalse($resume['submit_clicked']);
+        $this->assertCount(1, $resume['answers_all']);
+    }
+
     public function test_omits_resume_for_missing_info_and_challenge(): void
     {
         $application = $this->makeApplication();

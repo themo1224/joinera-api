@@ -29,6 +29,12 @@ class SubmitApplicationJob implements ShouldBeUnique, ShouldQueue
     /** @var list<int> */
     public array $backoff = [30, 120, 300];
 
+    /**
+     * Drop unique lock if the worker is killed mid-flight (queue timeout / OOM).
+     * Keep above JOINERA_MODE_B_TIMEOUT so a live HTTP call is not double-dispatched.
+     */
+    public int $uniqueFor = 900;
+
     public function __construct(
         public readonly int $applicationId,
     ) {
@@ -45,8 +51,11 @@ class SubmitApplicationJob implements ShouldBeUnique, ShouldQueue
      */
     public function middleware(): array
     {
+        // expireAfter > Mode B HTTP timeout so a SIGKILL'd job cannot leave a day-long lock.
         return [
-            (new WithoutOverlapping('apply-submit-'.$this->applicationId))->releaseAfter(60),
+            (new WithoutOverlapping('apply-submit-'.$this->applicationId))
+                ->releaseAfter(60)
+                ->expireAfter(900),
         ];
     }
 

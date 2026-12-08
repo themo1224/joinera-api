@@ -163,6 +163,7 @@ final class DocumentIngestionPipeline
         $detectedNames = [];
         $preferredOccupation = null;
         $about = null;
+        $workResidenceNote = null;
         $education = null;
         $desiredPath = null;
         $dateOfBirth = null;
@@ -276,6 +277,7 @@ final class DocumentIngestionPipeline
         $current = [
             'preferred_occupation' => $preferredOccupation,
             'about' => $about,
+            'work_residence_note' => $workResidenceNote,
             'education' => $education,
             'desired_path' => $desiredPath,
             'education_entries' => $educationEntries,
@@ -301,6 +303,12 @@ final class DocumentIngestionPipeline
 
             $preferredOccupation ??= isset($gaps['preferred_occupation']) ? (string) $gaps['preferred_occupation'] : null;
             $about ??= isset($gaps['about']) ? (string) $gaps['about'] : null;
+            $workResidenceNote ??= isset($gaps['work_residence_note']) && is_string($gaps['work_residence_note'])
+                ? trim($gaps['work_residence_note'])
+                : null;
+            if ($workResidenceNote === '') {
+                $workResidenceNote = null;
+            }
             $education ??= isset($gaps['education']) ? (string) $gaps['education'] : null;
             $desiredPath ??= isset($gaps['desired_path']) ? (string) $gaps['desired_path'] : null;
 
@@ -375,6 +383,7 @@ final class DocumentIngestionPipeline
                 'residual_llm_status' => $residualStatus,
                 'page_count' => count($probes),
             ],
+            workResidenceNote: $workResidenceNote,
         );
     }
 

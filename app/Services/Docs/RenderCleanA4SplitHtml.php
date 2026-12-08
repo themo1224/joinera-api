@@ -5,6 +5,9 @@ namespace App\Services\Docs;
 use App\Models\Listing;
 use App\Models\Profile;
 use App\Models\User;
+use App\Support\CvDateDisplay;
+use App\Support\CvLanguageDisplay;
+use App\Support\IndustryDisplayLabel;
 
 /**
  * Dompdf-safe HTML for the Clean A4 Split CV / cover layout (Figma Template 3).
@@ -23,11 +26,15 @@ class RenderCleanA4SplitHtml
 
     private const DIVIDER = '#E0E0E0';
 
+    public function __construct(
+        private readonly ?ResolveApplicantPhotoDataUri $resolvePhoto = null,
+    ) {}
+
     public function cv(User $user, Profile $profile, string $aboutText): string
     {
         $name = $this->e($this->displayName($user));
         $title = $this->e($this->professionalTitle($profile));
-        $initials = $this->e($this->initials($this->displayName($user)));
+        $avatar = $this->avatarHtml($user);
         $about = $this->paragraphsHtml($aboutText !== '' ? $aboutText : (string) ($profile->about ?? ''));
 
         $email = $this->e((string) ($user->email ?? ''));
@@ -42,6 +49,7 @@ class RenderCleanA4SplitHtml
         $secondary = self::SECONDARY;
         $meta = self::META;
         $divider = self::DIVIDER;
+        $avatarCss = $this->avatarCss($accent);
 
         return <<<HTML
 <!DOCTYPE html>
@@ -57,22 +65,13 @@ body {
   color: {$text};
   margin: 0;
 }
-.avatar {
-  width: 48px;
-  height: 48px;
-  background: {$accent};
-  color: #fff;
-  text-align: center;
-  vertical-align: middle;
-  font-size: 12pt;
-  font-weight: bold;
-  border-radius: 24px;
-}
+{$avatarCss}
 .name { font-size: 14pt; font-weight: bold; color: {$text}; margin: 0 0 2px; }
 .role { font-size: 9pt; color: {$secondary}; margin: 0; }
 .contact { font-size: 7.5pt; color: {$secondary}; line-height: 1.45; }
-.about { font-size: 8pt; color: {$secondary}; margin: 14px 0 10px; }
-.hr { border: 0; border-top: 1px solid {$divider}; margin: 0 0 12px; }
+.about { font-size: 8pt; color: {$secondary}; margin: 14px 0 10px; page-break-after: avoid; }
+.hr { border: 0; border-top: 1px solid {$divider}; margin: 0 0 12px; page-break-after: avoid; }
+.cols { page-break-inside: auto; }
 .col-main { width: 62%; vertical-align: top; padding-right: 14px; }
 .col-rule { width: 1px; background: {$divider}; }
 .col-aside { width: 34%; vertical-align: top; padding-left: 14px; }
@@ -104,7 +103,7 @@ body {
 <table width="100%" cellspacing="0" cellpadding="0">
   <tr>
     <td width="56" style="vertical-align: top;">
-      <div class="avatar">{$initials}</div>
+      {$avatar}
     </td>
     <td style="vertical-align: middle; padding-left: 12px;">
       <p class="name">{$name}</p>
@@ -122,7 +121,7 @@ body {
 <div class="about">{$about}</div>
 <hr class="hr">
 
-<table width="100%" cellspacing="0" cellpadding="0">
+<table class="cols" width="100%" cellspacing="0" cellpadding="0">
   <tr>
     <td class="col-main">{$experienceHtml}</td>
     <td class="col-rule">&nbsp;</td>
@@ -142,7 +141,7 @@ HTML;
     {
         $name = $this->e($this->displayName($user));
         $title = $this->e($this->professionalTitle($profile));
-        $initials = $this->e($this->initials($this->displayName($user)));
+        $avatar = $this->avatarHtml($user);
         $email = $this->e((string) ($user->email ?? ''));
         $city = '';
         $body = $this->cvBodyParagraphsHtml($bodyText);
@@ -151,6 +150,7 @@ HTML;
         $text = self::TEXT;
         $secondary = self::SECONDARY;
         $divider = self::DIVIDER;
+        $avatarCss = $this->avatarCss($accent);
 
         return <<<HTML
 <!DOCTYPE html>
@@ -166,17 +166,7 @@ body {
   color: {$text};
   margin: 0;
 }
-.avatar {
-  width: 48px;
-  height: 48px;
-  background: {$accent};
-  color: #fff;
-  text-align: center;
-  vertical-align: middle;
-  font-size: 12pt;
-  font-weight: bold;
-  border-radius: 24px;
-}
+{$avatarCss}
 .name { font-size: 14pt; font-weight: bold; color: {$text}; margin: 0 0 2px; }
 .role { font-size: 9pt; color: {$secondary}; margin: 0; }
 .contact { font-size: 7.5pt; color: {$secondary}; line-height: 1.45; }
@@ -198,7 +188,7 @@ body {
 <table width="100%" cellspacing="0" cellpadding="0">
   <tr>
     <td width="56" style="vertical-align: top;">
-      <div class="avatar">{$initials}</div>
+      {$avatar}
     </td>
     <td style="vertical-align: middle; padding-left: 12px;">
       <p class="name">{$name}</p>
@@ -261,7 +251,7 @@ HTML;
     {
         $name = $this->e($this->displayName($user));
         $title = $this->e($this->professionalTitle($profile));
-        $initials = $this->e($this->initials($this->displayName($user)));
+        $avatar = $this->avatarHtml($user);
         $email = $this->e((string) ($user->email ?? ''));
         // Profile city/province temporarily unused on the product surface.
         $city = '';
@@ -275,6 +265,7 @@ HTML;
         $secondary = self::SECONDARY;
         $meta = self::META;
         $divider = self::DIVIDER;
+        $avatarCss = $this->avatarCss($accent);
 
         return <<<HTML
 <!DOCTYPE html>
@@ -290,17 +281,7 @@ body {
   color: {$text};
   margin: 0;
 }
-.avatar {
-  width: 48px;
-  height: 48px;
-  background: {$accent};
-  color: #fff;
-  text-align: center;
-  vertical-align: middle;
-  font-size: 12pt;
-  font-weight: bold;
-  border-radius: 24px;
-}
+{$avatarCss}
 .name { font-size: 14pt; font-weight: bold; margin: 0 0 2px; }
 .role { font-size: 9pt; color: {$secondary}; margin: 0; }
 .contact { font-size: 7.5pt; color: {$secondary}; line-height: 1.45; }
@@ -323,7 +304,7 @@ body {
 <table width="100%" cellspacing="0" cellpadding="0">
   <tr>
     <td width="56" style="vertical-align: top;">
-      <div class="avatar">{$initials}</div>
+      {$avatar}
     </td>
     <td style="vertical-align: middle; padding-left: 12px;">
       <p class="name">{$name}</p>
@@ -347,6 +328,46 @@ body {
 HTML;
     }
 
+    private function avatarCss(string $accent): string
+    {
+        return <<<CSS
+.avatar {
+  width: 48px;
+  height: 48px;
+  background: {$accent};
+  color: #fff;
+  text-align: center;
+  vertical-align: middle;
+  font-size: 12pt;
+  font-weight: bold;
+  border-radius: 24px;
+  line-height: 48px;
+}
+.avatar-photo {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  object-fit: cover;
+  display: block;
+}
+CSS;
+    }
+
+    private function avatarHtml(User $user): string
+    {
+        $photoUri = $this->resolvePhoto?->handle($user);
+        if (is_string($photoUri) && str_starts_with($photoUri, 'data:image/')) {
+            // Data URI is generated from our storage bytes — still escape quotes.
+            $safe = htmlspecialchars($photoUri, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+
+            return '<img class="avatar-photo" src="'.$safe.'" width="48" height="48" alt="" />';
+        }
+
+        $initials = $this->e($this->initials($this->displayName($user)));
+
+        return '<div class="avatar">'.$initials.'</div>';
+    }
+
     private function experienceColumn(Profile $profile): string
     {
         $entries = is_array($profile->experiences) ? $profile->experiences : [];
@@ -365,9 +386,9 @@ HTML;
             $loc = $this->str($entry['location'] ?? null);
             $role = $this->str($entry['title'] ?? null) ?? '';
             $desc = $this->str($entry['description'] ?? null) ?? '';
-            $end = ! empty($entry['current']) ? 'heute' : ($this->str($entry['end'] ?? null) ?? '');
-            $start = $this->str($entry['start'] ?? null) ?? '';
-            $period = trim($start.($end !== '' ? ' – '.$end : ''));
+            $endRaw = ! empty($entry['current']) ? 'heute' : ($this->str($entry['end'] ?? null) ?? null);
+            $startRaw = $this->str($entry['start'] ?? null);
+            $period = CvDateDisplay::range($startRaw, $endRaw) ?? '';
 
             $companyLine = '<p class="company"><strong>'.$this->e($org).'</strong>';
             if ($loc !== null) {
@@ -410,7 +431,11 @@ HTML;
                 ?? $this->str($entry['level'] ?? null)
                 ?? 'Ausbildung';
             $school = $this->str($entry['institution'] ?? null) ?? '';
-            $range = $this->range($this->str($entry['start'] ?? null), $this->str($entry['end'] ?? null)) ?? '';
+            $range = CvDateDisplay::range(
+                $this->str($entry['start'] ?? null),
+                $this->str($entry['end'] ?? null),
+                '–',
+            ) ?? '';
             $eduItems .= '<div class="aside-item"><strong>'.$this->e($degree).'</strong>';
             if ($range !== '') {
                 $eduItems .= '<div class="meta">'.$this->e($range).'</div>';
@@ -444,29 +469,28 @@ HTML;
                 .'<div class="aside-item">'.$this->e(implode(', ', $skills)).'</div></div>';
         }
 
-        $industryJoined = Profile::joinLabels($profile->industry);
-        $proBits = array_filter([
+        $industryJoined = IndustryDisplayLabel::join($profile->industry);
+        $pathTypesLabel = $profile->desiredPathTypesLabel();
+        $proBits = [];
+        $seenPro = [];
+        foreach (array_filter([
             $this->str($profile->preferred_occupation ?? null),
-            $this->str($profile->desired_path ?? null),
-            $industryJoined !== '' ? $industryJoined : null,
-        ]);
+            $pathTypesLabel !== '' ? $pathTypesLabel : null,
+            ...($industryJoined !== '' ? explode(', ', $industryJoined) : []),
+        ]) as $bit) {
+            $key = mb_strtolower((string) $bit);
+            if (isset($seenPro[$key])) {
+                continue;
+            }
+            $seenPro[$key] = true;
+            $proBits[] = (string) $bit;
+        }
         if ($proBits !== []) {
             $parts[] = '<div class="aside-block"><p class="aside-title">Berufliche Kenntnisse</p>'
                 .'<div class="aside-item">'.$this->e(implode(', ', $proBits)).'</div></div>';
         }
 
-        $langs = [];
-        foreach (is_array($profile->languages) ? $profile->languages : [] as $entry) {
-            if (! is_array($entry)) {
-                continue;
-            }
-            $language = $this->str($entry['language'] ?? null);
-            if ($language === null) {
-                continue;
-            }
-            $level = $this->str($entry['level'] ?? null);
-            $langs[] = $level !== null ? $language.' ('.$level.')' : $language;
-        }
+        $langs = CvLanguageDisplay::formatList($profile->languages);
         if ($langs !== []) {
             $parts[] = '<div class="aside-block"><p class="aside-title">Sprachen</p>'
                 .'<div class="aside-item">'.$this->e(implode(', ', $langs)).'</div></div>';
@@ -514,7 +538,7 @@ HTML;
 
     private function professionalTitle(Profile $profile): string
     {
-        $industryJoined = Profile::joinLabels($profile->industry);
+        $industryJoined = IndustryDisplayLabel::join($profile->industry);
 
         return $this->str($profile->preferred_occupation ?? null)
             ?? ($industryJoined !== '' ? $industryJoined : null)
@@ -523,7 +547,7 @@ HTML;
 
     private function coverTitle(Profile $profile, ?Listing $listing): string
     {
-        $industryJoined = Profile::joinLabels($profile->industry);
+        $industryJoined = IndustryDisplayLabel::join($profile->industry);
         $role = $this->str($listing?->title)
             ?? $this->str($profile->preferred_occupation ?? null)
             ?? ($industryJoined !== '' ? $industryJoined : null);
@@ -563,15 +587,5 @@ HTML;
         return $trimmed === '' ? null : $trimmed;
     }
 
-    private function range(?string $start, ?string $end): ?string
-    {
-        if ($start === null && $end === null) {
-            return null;
-        }
-        if ($start !== null && $end !== null) {
-            return $start.'–'.$end;
-        }
-
-        return $start ?? $end;
-    }
 }
+

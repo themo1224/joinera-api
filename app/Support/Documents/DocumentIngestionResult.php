@@ -2,6 +2,8 @@
 
 namespace App\Support\Documents;
 
+use App\Models\Profile;
+
 final class DocumentIngestionResult
 {
     /**
@@ -36,6 +38,7 @@ final class DocumentIngestionResult
         public readonly array $meta = [],
         public readonly ?string $industry = null,
         public readonly ?string $language = null,
+        public readonly ?string $workResidenceNote = null,
     ) {
     }
 
@@ -59,8 +62,10 @@ final class DocumentIngestionResult
             'fields' => [
                 'preferred_occupation' => $this->preferredOccupation,
                 'about' => $this->about,
+                'work_residence_note' => $this->workResidenceNote,
                 'education' => $this->education,
                 'desired_path' => $this->desiredPath,
+                'desired_path_types' => Profile::pathTypesFromDesiredPath($this->desiredPath),
                 'education_entries' => $this->educationEntries,
                 'experiences' => $this->experiences,
                 'skills' => $this->skills,

@@ -23,6 +23,7 @@ class ModeBCandidatePack
      *     language: string|null,
      *     education: string|null,
      *     desired_path: string|null,
+     *     desired_path_types: list<string>,
      *     preferred_occupation: string|null,
      *     available_from: string|null,
      *     willing_to_relocate: bool|null,
@@ -61,6 +62,7 @@ class ModeBCandidatePack
      *     language: string|null,
      *     education: string|null,
      *     desired_path: string|null,
+     *     desired_path_types: list<string>,
      *     preferred_occupation: string|null,
      *     available_from: string|null,
      *     willing_to_relocate: bool|null,
@@ -92,6 +94,7 @@ class ModeBCandidatePack
      *     language: string|null,
      *     education: string|null,
      *     desired_path: string|null,
+     *     desired_path_types: list<string>,
      *     preferred_occupation: string|null,
      *     available_from: string|null,
      *     willing_to_relocate: bool|null,
@@ -113,18 +116,24 @@ class ModeBCandidatePack
             'name' => $name !== '' ? $name : null,
             // GMX apply mailbox only — never User.email / personal login.
             'apply_email' => self::gmxApplyEmail($mailbox),
-            // Optional until profile.phone ships; Softgarden/ATS often require Telefon.
-            // Milestone 3: Staff may also put Telefon / PLZ in About for contactFromFreeText.
-            'phone' => self::nullableString($profile?->getAttribute('phone') ?? null)
+            // Structured phone first; env fallback only when empty. About free-text remains worker fallback.
+            'phone' => self::nullableString($profile?->phone ?? null)
                 ?? self::nullableString(config('joinera.mode_b.fallback_phone')),
-            'salutation' => self::nullableString($profile?->getAttribute('salutation') ?? null) ?? 'Herr',
+            'salutation' => self::nullableString($profile?->getAttribute('salutation') ?? null)
+                ?? self::inferSalutationFromName($name)
+                ?? 'Herr',
             'job_source' => 'Ausbildung.de',
             'date_of_birth' => self::dateString($profile?->date_of_birth),
             'city' => self::list($profile?->city),
             'province' => self::list($profile?->province),
+            'street' => self::nullableString($profile?->street ?? null),
+            'house_number' => self::nullableString($profile?->house_number ?? null),
+            'postal_code' => self::nullableString($profile?->postal_code ?? null),
+            'residence_city' => self::nullableString($profile?->residence_city ?? null),
             'language' => self::nullableString($profile?->language),
             'education' => self::nullableString($profile?->education),
             'desired_path' => self::nullableString($profile?->desired_path),
+            'desired_path_types' => $profile !== null ? $profile->desiredPathTypes() : [],
             'preferred_occupation' => self::nullableString($profile?->preferred_occupation),
             'available_from' => self::dateString($profile?->available_from),
             'willing_to_relocate' => is_bool($profile?->willing_to_relocate) ? $profile->willing_to_relocate : null,
@@ -171,6 +180,26 @@ class ModeBCandidatePack
         $trimmed = trim($value);
 
         return $trimmed !== '' ? $trimmed : null;
+    }
+
+    /**
+     * Light first-name heuristic when profiles.salutation is empty (APM Anrede).
+     */
+    private static function inferSalutationFromName(string $fullName): ?string
+    {
+        $first = strtolower(trim(explode(' ', $fullName, 2)[0] ?? ''));
+        if ($first === '') {
+            return null;
+        }
+
+        static $feminine = [
+            'mehrnaz', 'anna', 'anne', 'maria', 'marie', 'sara', 'sarah', 'julia', 'laura',
+            'lisa', 'nina', 'mira', 'zahra', 'fatemeh', 'maryam', 'elham', 'narges', 'sofia',
+            'sophie', 'emma', 'lena', 'lea', 'mia', 'hannah', 'jennifer', 'jessica', 'nadine',
+            'sabine', 'petra', 'claudia', 'monika', 'birgit', 'susanne', 'katharina', 'christina',
+        ];
+
+        return in_array($first, $feminine, true) ? 'Frau' : null;
     }
 
     private static function dateString(mixed $value): ?string

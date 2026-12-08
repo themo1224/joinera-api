@@ -15,38 +15,38 @@ class ProfilePromptContext
     public static function lines(Profile $profile): array
     {
         $lines = [
-            'Profil:',
-            '- Branche: '.Profile::joinLabels($profile->industry),
-            '- App-Sprache: '.($profile->language ?? ''),
-            '- Ausbildungsniveau (Matching): '.($profile->education ?? ''),
-            '- Wunschweg: '.($profile->desired_path ?? ''),
-            '- Wunschberuf/-fach: '.($profile->preferred_occupation ?? ''),
-            '- Verfügbar ab: '.($profile->available_from?->format('Y-m-d') ?? ''),
-            '- Verfügbare Saisons: '.AvailabilitySeasons::formatLabels(
+            'Profile:',
+            '- Industry: '.Profile::joinLabels($profile->industry),
+            '- App language: '.($profile->language ?? ''),
+            '- Education level (matching): '.($profile->education ?? ''),
+            '- Allowed job types: '.$profile->desiredPathTypesLabel(),
+            '- Preferred occupation: '.($profile->preferred_occupation ?? ''),
+            '- Available from: '.($profile->available_from?->format('Y-m-d') ?? ''),
+            '- Available seasons: '.AvailabilitySeasons::formatLabels(
                 is_array($profile->availability_seasons) ? $profile->availability_seasons : []
             ),
-            '- Umzugsbereit: '.self::boolLabel($profile->willing_to_relocate),
+            '- Willing to relocate: '.self::boolLabel($profile->willing_to_relocate),
         ];
 
         $about = trim((string) ($profile->about ?? ''));
         if ($about !== '') {
-            $lines[] = '- Über mich / Stärken: '.$about;
+            $lines[] = '- About / strengths: '.$about;
         }
 
         $note = trim((string) ($profile->work_residence_note ?? ''));
         if ($note !== '') {
-            $lines[] = '- Aufenthalt / Arbeitshinweis: '.$note;
+            $lines[] = '- Residence / work note: '.$note;
         }
 
         $licenses = is_array($profile->driving_licenses) ? $profile->driving_licenses : [];
         if ($licenses !== []) {
-            $lines[] = '- Führerschein: '.implode(', ', array_map('strval', $licenses));
+            $lines[] = '- Driving license: '.implode(', ', array_map('strval', $licenses));
         }
 
-        $lines = [...$lines, ...self::listBlock('Ausbildung (Details)', self::formatEducationEntries($profile))];
-        $lines = [...$lines, ...self::listBlock('Berufserfahrung', self::formatExperiences($profile))];
-        $lines = [...$lines, ...self::listBlock('Kenntnisse', self::formatSkills($profile))];
-        $lines = [...$lines, ...self::listBlock('Sprachen', self::formatLanguages($profile))];
+        $lines = [...$lines, ...self::listBlock('Education (details)', self::formatEducationEntries($profile))];
+        $lines = [...$lines, ...self::listBlock('Work experience', self::formatExperiences($profile))];
+        $lines = [...$lines, ...self::listBlock('Skills', self::formatSkills($profile))];
+        $lines = [...$lines, ...self::listBlock('Languages', self::formatLanguages($profile))];
 
         return $lines;
     }
@@ -54,10 +54,10 @@ class ProfilePromptContext
     private static function boolLabel(mixed $value): string
     {
         if ($value === true) {
-            return 'ja';
+            return 'yes';
         }
         if ($value === false) {
-            return 'nein';
+            return 'no';
         }
 
         return '';
@@ -114,7 +114,7 @@ class ProfilePromptContext
             if (! is_array($entry)) {
                 continue;
             }
-            $end = ! empty($entry['current']) ? 'heute' : self::str($entry['end'] ?? null);
+            $end = ! empty($entry['current']) ? 'present' : self::str($entry['end'] ?? null);
             $parts = array_filter([
                 self::str($entry['title'] ?? null),
                 self::str($entry['organization'] ?? null),

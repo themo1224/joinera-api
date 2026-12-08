@@ -123,6 +123,14 @@ class LiveProofReportCommand extends Command
         $live = is_array($payload['liveThankYou'] ?? null) ? $payload['liveThankYou'] : [];
         $rate = $live['eligibleThankYouRate'] ?? null;
         $ratePct = is_numeric($rate) ? round(((float) $rate) * 100, 1).'%' : 'n/a';
+        $captchaExRate = $live['captchaExcludedThankYouRate'] ?? null;
+        $captchaExPct = is_numeric($captchaExRate) ? round(((float) $captchaExRate) * 100, 1).'%' : 'n/a';
+        $captchaExN = (int) ($live['captchaExcludedAttempts'] ?? 0);
+        $captchaExDenom = (int) ($live['captchaExcludedDenominator'] ?? 0);
+        $captchaGoal = $live['meetsCaptchaExcludedGoal50'] ?? null;
+        $captchaGoalLine = $captchaGoal === true
+            ? 'PASS captcha-excluded ≥50%'
+            : ($captchaGoal === false ? 'MISS captcha-excluded ≥50%' : 'captcha-excluded goal: n/a');
 
         /** @var array<string, mixed> $slice */
         $slice = is_array($live['softgardenSlice'] ?? null) ? $live['softgardenSlice'] : [];
@@ -151,6 +159,7 @@ class LiveProofReportCommand extends Command
             '- Target weekly N: '.($payload['targetWeeklyN'] ?? 25).' eligible (Softgarden curated ≥'.($payload['softgardenWeeklyTarget'] ?? 8).')',
             '- Week volume: **'.($volumePass ? 'PASS' : 'MISS').'** (eligible N '.($meetsN ? 'PASS' : 'MISS').' '.$volume['eligibleAttempts'].'/'.($payload['targetWeeklyN'] ?? 25).'; Softgarden N '.($meetsSg ? 'PASS' : 'MISS').' '.$volume['softgardenEligibleAttempts'].'/'.($payload['softgardenWeeklyTarget'] ?? 8).')',
             '- Eligible thank-you rate: **'.$ratePct.'** ('.$live['thankYouSuccesses'].'/'.$live['eligibleAttempts'].') — '.$primary70Line.' (informational until volume PASS)',
+            '- Captcha-excluded thank-you rate: **'.$captchaExPct.'** ('.$live['thankYouSuccesses'].'/'.$captchaExDenom.'; captcha excluded '.$captchaExN.') — '.$captchaGoalLine,
             '- Softgarden slice: **'.$slicePct.'** ('.$slice['thankYouSuccesses'].'/'.$slice['eligibleAttempts'].') — '.$stretchLine,
             '',
             '## By ATS',

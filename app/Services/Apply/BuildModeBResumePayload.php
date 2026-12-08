@@ -49,7 +49,22 @@ final class BuildModeBResumePayload
         $submitClicked = $this->detectSubmitClicked($plan);
         $stop = strtolower(trim((string) $prior->stop_reason));
 
-        if ($submitClicked) {
+        // Absenden claimed but the form never left → re-fill/resubmit (mid_flow/cold),
+        // never burn a confirm_only poll on an obviously open form.
+        $formStillOpenStop =
+            $stop === 'form_still_open'
+            || Str::startsWith($stop, 'form_still_open:')
+            || $stop === 'form_validation'
+            || Str::startsWith($stop, 'form_validation:');
+
+        // One confirm_only pass after Absenden; if that pass already failed thank-you
+        // detection, cold-start instead of looping confirm_only forever (false
+        // submit_clicked / SPA never left the form).
+        if ($submitClicked && ! $formStillOpenStop && $this->confirmOnlyAlreadyExhausted($plan, $stop)) {
+            return null;
+        }
+
+        if ($submitClicked && ! $formStillOpenStop) {
             return $this->payload(
                 mode: 'confirm_only',
                 attempt: $prior,
@@ -159,6 +174,32 @@ final class BuildModeBResumePayload
         }
 
         return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $plan
+     */
+    private function confirmOnlyAlreadyExhausted(array $plan, string $stop): bool
+    {
+        // After one confirm_only poll, cold-start whether thank-you missed or the
+        // page still looks like an open form (form_validation / same-URL SPA).
+        $exhaustStops =
+            $stop === 'confirmation_not_found'
+            || Str::startsWith($stop, 'confirmation_not_found:')
+            || $stop === 'form_still_open'
+            || Str::startsWith($stop, 'form_still_open:')
+            || $stop === 'form_validation'
+            || Str::startsWith($stop, 'form_validation:');
+        if (! $exhaustStops) {
+            return false;
+        }
+
+        $resume = $plan['resume'] ?? null;
+        if (! is_array($resume)) {
+            return false;
+        }
+
+        return ($resume['mode'] ?? null) === 'confirm_only';
     }
 
     private function isColdStartStopReason(string $stop): bool

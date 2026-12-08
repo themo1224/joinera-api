@@ -11,6 +11,7 @@ use App\Models\Application;
 use App\Models\ApplyAttempt;
 use App\Models\MailboxIdentity;
 use App\Models\SiteIdentity;
+use App\Services\ArbeitsagenturDe\ArbeitsagenturDeListingApplyUrlUpgrader;
 use App\Services\Azubiyo\AzubiyoExternalApplyResolver;
 use App\Support\ApplyUrlPreference;
 use App\Support\GmxAddressValidator;
@@ -71,11 +72,19 @@ class ClaimApplyingApplication
 
             // Azubiyo intake may have stored the /bewerben/ exit URL before interstitial
             // resolution existed — upgrade the listing once before failing closed.
-            if ($target === 'board') {
+            if ($target === 'board' || $target === 'missing') {
                 $application->loadMissing('listing');
                 $listing = $application->listing;
-                if ($listing !== null && (string) ($application->site ?: $listing->source) === 'azubiyo') {
-                    $target = app(AzubiyoExternalApplyResolver::class)->upgradeListingApplyUrl($listing);
+
+                if ($listing !== null) {
+                    $source = (string) ($application->site ?: $listing->source);
+
+                    if ($source === 'azubiyo') {
+                        $target = app(AzubiyoExternalApplyResolver::class)->upgradeListingApplyUrl($listing);
+                    } elseif ($source === 'arbeitsagentur.de') {
+                        $target = app(ArbeitsagenturDeListingApplyUrlUpgrader::class)->upgradeListingApplyUrl($listing);
+                    }
+
                     $application->unsetRelation('listing');
                 }
             }

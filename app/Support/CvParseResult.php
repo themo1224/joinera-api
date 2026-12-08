@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Profile;
 use App\Support\Documents\DocumentIngestionResult;
 
 class CvParseResult
@@ -21,6 +22,7 @@ class CvParseResult
         public readonly ?string $desiredPath = null,
         public readonly ?string $preferredOccupation = null,
         public readonly ?string $about = null,
+        public readonly ?string $workResidenceNote = null,
         public readonly ?string $dateOfBirth = null,
         public readonly array $educationEntries = [],
         public readonly array $experiences = [],
@@ -42,6 +44,7 @@ class CvParseResult
             desiredPath: $result->desiredPath,
             preferredOccupation: $result->preferredOccupation,
             about: $result->about,
+            workResidenceNote: $result->workResidenceNote,
             dateOfBirth: $result->dateOfBirth,
             educationEntries: $result->educationEntries,
             experiences: $result->experiences,
@@ -99,10 +102,18 @@ class CvParseResult
             'desired_path' => $this->desiredPath,
             'preferred_occupation' => $this->preferredOccupation,
             'about' => $this->about,
+            'work_residence_note' => $this->workResidenceNote,
             'date_of_birth' => $this->dateOfBirth,
         ] as $key => $value) {
             if (is_string($value) && trim($value) !== '') {
                 $fields[$key] = trim($value);
+            }
+        }
+
+        if (isset($fields['desired_path'])) {
+            $types = Profile::pathTypesFromDesiredPath($fields['desired_path']);
+            if ($types !== []) {
+                $fields['desired_path_types'] = $types;
             }
         }
 

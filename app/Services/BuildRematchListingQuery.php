@@ -17,8 +17,14 @@ class BuildRematchListingQuery
      */
     public const SELECT_COLUMNS = [
         'id',
+        'source',
+        'kind',
+        'title',
+        'company',
         'category',
         'country',
+        'url',
+        'apply_url',
         'education_requirement',
         'language_requirement',
     ];

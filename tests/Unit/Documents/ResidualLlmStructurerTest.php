@@ -133,4 +133,29 @@ class ResidualLlmStructurerTest extends TestCase
         $skillNames = mb_strtolower(collect($result['fields']['skills'])->pluck('name')->implode(' '));
         $this->assertTrue(str_contains($skillNames, 'haccp') || str_contains($skillNames, 'service'));
     }
+
+    #[Test]
+    public function it_fills_work_residence_note_when_present(): void
+    {
+        config(['joinera.documents.residual_llm' => true]);
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'work_residence_note' => 'Aufenthaltserlaubnis zur Erwerbstätigkeit',
+            'about' => 'Motivierter Bewerber.',
+        ], JSON_UNESCAPED_UNICODE));
+
+        $structurer = new ResidualLlmStructurer($fake);
+        $result = $structurer->fillGaps(
+            "Lebenslauf\nAufenthaltserlaubnis zur Erwerbstätigkeit\nMotivierter Bewerber.",
+            []
+        );
+
+        $this->assertSame('ran', $result['status']);
+        $this->assertSame(
+            'Aufenthaltserlaubnis zur Erwerbstätigkeit',
+            $result['fields']['work_residence_note'] ?? null
+        );
+        $this->assertSame('Motivierter Bewerber.', $result['fields']['about'] ?? null);
+    }
 }

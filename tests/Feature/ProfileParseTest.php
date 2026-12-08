@@ -76,7 +76,7 @@ class ProfileParseTest extends TestCase
             ->assertJsonPath('parse_status', 'parse_failed');
     }
 
-    public function test_user_edited_language_is_not_overwritten_by_second_parse(): void
+    public function test_explicit_parse_replaces_previously_saved_named_fields(): void
     {
         Storage::fake(CvStorage::DISK);
         $user = User::factory()->create();
@@ -109,10 +109,11 @@ class ProfileParseTest extends TestCase
             ->assertOk()
             ->assertJsonPath('language', 'fr');
 
+        // Staff Parse CV is intentional: extracted fields replace prior profile values.
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/profile/parse')
             ->assertOk()
-            ->assertJsonPath('language', 'fr')
+            ->assertJsonPath('language', 'en')
             ->assertJsonPath('industry', ['Healthcare'])
             ->assertJsonPath('parse_status', 'parsed')
             ->assertJsonMissingPath('city')

@@ -48,9 +48,10 @@ class BuildApplicationOpsItem
      */
     public function handle(Application $application): array
     {
-        $application->loadMissing(['user', 'listing', 'candidateListingMatch', 'docArtifacts', 'applyAttempts']);
+        $application->loadMissing(['user.profile', 'listing', 'candidateListingMatch', 'docArtifacts', 'applyAttempts']);
 
         $user = $application->user;
+        $profile = $user?->profile;
         $listing = $application->listing;
         $match = $application->candidateListingMatch;
         $artifacts = $application->docArtifacts;
@@ -76,6 +77,17 @@ class BuildApplicationOpsItem
             'userId' => $application->user_id,
             'userName' => $user?->name,
             'userEmail' => $user?->email,
+            'contact' => [
+                'phone' => self::nullableTrim($profile?->phone),
+                'street' => self::nullableTrim($profile?->street),
+                'houseNumber' => self::nullableTrim($profile?->house_number),
+                'postalCode' => self::nullableTrim($profile?->postal_code),
+                'residenceCity' => self::nullableTrim($profile?->residence_city),
+            ],
+            // Needed so queue missing_info can merge Label: value lines without wiping About.
+            'about' => self::nullableTrim($profile?->about) ?? '',
+            'workResidenceNote' => self::nullableTrim($profile?->work_residence_note) ?? '',
+            'preferredOccupation' => self::nullableTrim($profile?->preferred_occupation) ?? '',
             'listingId' => $application->listing_id,
             'listingTitle' => $listing?->title,
             'listingSource' => $listing?->source,
@@ -197,5 +209,16 @@ class BuildApplicationOpsItem
                 ];
             })
             ->all();
+    }
+
+    private static function nullableTrim(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $trimmed = trim($value);
+
+        return $trimmed !== '' ? $trimmed : null;
     }
 }

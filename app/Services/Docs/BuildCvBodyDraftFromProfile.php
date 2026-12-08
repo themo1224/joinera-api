@@ -3,6 +3,8 @@
 namespace App\Services\Docs;
 
 use App\Models\Profile;
+use App\Support\CvDateDisplay;
+use App\Support\CvLanguageDisplay;
 
 /**
  * Builds a Staff-editable plain-text CV body from structured profile fields.
@@ -60,9 +62,9 @@ class BuildCvBodyDraftFromProfile
             $org = $this->str($entry['organization'] ?? null) ?? 'Organisation';
             $role = $this->str($entry['title'] ?? null);
             $loc = $this->str($entry['location'] ?? null);
-            $start = $this->str($entry['start'] ?? null) ?? '';
-            $end = ! empty($entry['current']) ? 'heute' : ($this->str($entry['end'] ?? null) ?? '');
-            $period = trim($start.($end !== '' ? ' – '.$end : ''));
+            $start = $this->str($entry['start'] ?? null);
+            $end = ! empty($entry['current']) ? 'heute' : $this->str($entry['end'] ?? null);
+            $period = CvDateDisplay::range($start, $end) ?? '';
             $desc = $this->str($entry['description'] ?? null);
 
             $head = $org;
@@ -98,14 +100,11 @@ class BuildCvBodyDraftFromProfile
                 ?? $this->str($entry['level'] ?? null)
                 ?? 'Ausbildung';
             $school = $this->str($entry['institution'] ?? null);
-            $start = $this->str($entry['start'] ?? null);
-            $end = $this->str($entry['end'] ?? null);
-            $range = null;
-            if ($start !== null && $end !== null) {
-                $range = $start.'–'.$end;
-            } else {
-                $range = $start ?? $end;
-            }
+            $range = CvDateDisplay::range(
+                $this->str($entry['start'] ?? null),
+                $this->str($entry['end'] ?? null),
+                '–',
+            );
 
             $head = $degree;
             if ($school !== null) {
@@ -153,20 +152,7 @@ class BuildCvBodyDraftFromProfile
      */
     private function languageLabels(Profile $profile): array
     {
-        $langs = [];
-        foreach (is_array($profile->languages) ? $profile->languages : [] as $entry) {
-            if (! is_array($entry)) {
-                continue;
-            }
-            $language = $this->str($entry['language'] ?? null);
-            if ($language === null) {
-                continue;
-            }
-            $level = $this->str($entry['level'] ?? null);
-            $langs[] = $level !== null ? $language.' ('.$level.')' : $language;
-        }
-
-        return $langs;
+        return CvLanguageDisplay::formatList($profile->languages);
     }
 
     /**

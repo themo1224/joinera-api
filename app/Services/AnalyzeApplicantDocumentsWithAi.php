@@ -19,8 +19,10 @@ use App\Support\AiTask;
 use App\Support\CvParseResult;
 use App\Support\DateOfBirthPlausibility;
 use App\Support\Documents\DocumentIngestionResult;
-use App\Support\MergeProfileLanguages;
+use App\Support\MergeProfileStructuredLists;
+use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\Storage;
+use Throwable;
 
 class AnalyzeApplicantDocumentsWithAi
 {
@@ -77,49 +79,15 @@ class AnalyzeApplicantDocumentsWithAi
             ['label' => 'passport', 'disk' => $passport->disk, 'path' => $passport->path, 'mime' => $passport->mime, 'name' => $passport->original_name],
         ];
 
+        $analyzed = $this->analyzeAllSlots($slots, (string) $user->name);
+
         /** @var array<string, array<string, mixed>> $slotFields */
-        $slotFields = [];
-        $models = [];
-        $failures = 0;
-        $lastFailure = null;
-        $passportMrz = [];
-        $dobSource = null;
-
-        $slotIndex = 0;
-        foreach ($slots as $slot) {
-            if ($slotIndex > 0 && (string) config('joinera.ai.driver') === 'gemini') {
-                // Free Gemini RPM is tiny (often 5–15/min). Space PDF calls so one analyze doesn't 403.
-                sleep(5);
-            }
-            $slotIndex++;
-
-            try {
-                $part = $this->analyzeOneSlot(
-                    applicantName: (string) $user->name,
-                    slotLabel: $slot['label'],
-                    disk: $slot['disk'],
-                    path: $slot['path'],
-                    mime: $slot['mime'],
-                    originalName: $slot['name'],
-                );
-                $fields = $part['fields'];
-
-                if ($slot['label'] === 'passport') {
-                    $mrzApplied = $this->applyPassportMrz($fields);
-                    $fields = $mrzApplied['fields'];
-                    $passportMrz = $mrzApplied['mrz'] ?? [];
-                    if (($mrzApplied['dob_from_mrz'] ?? false) === true) {
-                        $dobSource = 'mrz';
-                    }
-                }
-
-                $slotFields[$slot['label']] = $fields;
-                $models[] = $part['model'];
-            } catch (LlmRequestException $e) {
-                $failures++;
-                $lastFailure = $e;
-            }
-        }
+        $slotFields = $analyzed['slotFields'];
+        $models = $analyzed['models'];
+        $failures = $analyzed['failures'];
+        $lastFailure = $analyzed['lastFailure'];
+        $passportMrz = $analyzed['passportMrz'];
+        $dobSource = $analyzed['dobSource'];
 
         if ($slotFields === [] && $failures > 0) {
             $detail = $lastFailure?->getMessage() ?: 'unknown AI error';
@@ -198,10 +166,12 @@ class AnalyzeApplicantDocumentsWithAi
                     'routed' => 'routed_pdf_per_slot',
                     default => 'openrouter_pdf_per_slot',
                 },
+                'parallel_slots' => $analyzed['parallel'],
                 'dob_source' => $dobSource,
                 'slot_detections' => $slotDetections,
                 'field_flags' => $fieldFlags,
             ],
+            workResidenceNote: $this->stringField($merged, 'work_residence_note'),
         );
 
         $result = CvParseResult::fromIngestion($ingestion);
@@ -215,6 +185,263 @@ class AnalyzeApplicantDocumentsWithAi
             'profile' => $profile->fresh() ?? $profile,
             'result' => $result,
             'ingestion' => $ingestion,
+        ];
+    }
+
+    /**
+     * Public entry for Concurrency child processes (resolves this service from the container).
+     *
+     * @return array{fields: array<string, mixed>, model: string}
+     *
+     * @throws DocumentTooLargeForAiException
+     * @throws DocumentsIncompleteException
+     * @throws LlmRequestException
+     */
+    public function analyzeSlot(
+        string $applicantName,
+        string $slotLabel,
+        string $disk,
+        string $path,
+        ?string $mime,
+        ?string $originalName,
+    ): array {
+        return $this->analyzeOneSlot(
+            applicantName: $applicantName,
+            slotLabel: $slotLabel,
+            disk: $disk,
+            path: $path,
+            mime: $mime,
+            originalName: $originalName,
+        );
+    }
+
+    /**
+     * @param  list<array{label: string, disk: string, path: string, mime: ?string, name: ?string}>  $slots
+     * @return array{
+     *   slotFields: array<string, array<string, mixed>>,
+     *   models: list<string>,
+     *   failures: int,
+     *   lastFailure: ?LlmRequestException,
+     *   passportMrz: array<string, mixed>,
+     *   dobSource: ?string,
+     *   parallel: bool
+     * }
+     */
+    private function analyzeAllSlots(array $slots, string $applicantName): array
+    {
+        if ($this->shouldAnalyzeSequentially()) {
+            return $this->analyzeSlotsSequentially($slots, $applicantName);
+        }
+
+        return $this->analyzeSlotsInParallel($slots, $applicantName);
+    }
+
+    private function shouldAnalyzeSequentially(): bool
+    {
+        if ((string) config('joinera.ai.driver') === 'gemini') {
+            return true;
+        }
+
+        if (! (bool) config('joinera.ai.analyze_documents.parallel', true)) {
+            return true;
+        }
+
+        // Child processes re-resolve LlmClient from the container; keep sequential for test doubles.
+        if (app()->runningUnitTests()) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  list<array{label: string, disk: string, path: string, mime: ?string, name: ?string}>  $slots
+     * @return array{
+     *   slotFields: array<string, array<string, mixed>>,
+     *   models: list<string>,
+     *   failures: int,
+     *   lastFailure: ?LlmRequestException,
+     *   passportMrz: array<string, mixed>,
+     *   dobSource: ?string,
+     *   parallel: bool
+     * }
+     */
+    private function analyzeSlotsSequentially(array $slots, string $applicantName): array
+    {
+        $slotFields = [];
+        $models = [];
+        $failures = 0;
+        $lastFailure = null;
+        $passportMrz = [];
+        $dobSource = null;
+        $slotIndex = 0;
+
+        foreach ($slots as $slot) {
+            if ($slotIndex > 0 && (string) config('joinera.ai.driver') === 'gemini') {
+                // Free Gemini RPM is tiny (often 5–15/min). Space PDF calls so one analyze doesn't 403.
+                sleep(5);
+            }
+            $slotIndex++;
+
+            try {
+                $part = $this->analyzeOneSlot(
+                    applicantName: $applicantName,
+                    slotLabel: $slot['label'],
+                    disk: $slot['disk'],
+                    path: $slot['path'],
+                    mime: $slot['mime'],
+                    originalName: $slot['name'],
+                );
+                $processed = $this->postProcessSlotFields($slot['label'], $part['fields']);
+                $slotFields[$slot['label']] = $processed['fields'];
+                $models[] = $part['model'];
+                if ($processed['passportMrz'] !== []) {
+                    $passportMrz = $processed['passportMrz'];
+                }
+                if ($processed['dobFromMrz']) {
+                    $dobSource = 'mrz';
+                }
+            } catch (LlmRequestException $e) {
+                $failures++;
+                $lastFailure = $e;
+            }
+        }
+
+        return [
+            'slotFields' => $slotFields,
+            'models' => $models,
+            'failures' => $failures,
+            'lastFailure' => $lastFailure,
+            'passportMrz' => $passportMrz,
+            'dobSource' => $dobSource,
+            'parallel' => false,
+        ];
+    }
+
+    /**
+     * @param  list<array{label: string, disk: string, path: string, mime: ?string, name: ?string}>  $slots
+     * @return array{
+     *   slotFields: array<string, array<string, mixed>>,
+     *   models: list<string>,
+     *   failures: int,
+     *   lastFailure: ?LlmRequestException,
+     *   passportMrz: array<string, mixed>,
+     *   dobSource: ?string,
+     *   parallel: bool
+     * }
+     */
+    private function analyzeSlotsInParallel(array $slots, string $applicantName): array
+    {
+        $tasks = [];
+        foreach ($slots as $slot) {
+            $label = $slot['label'];
+            $disk = $slot['disk'];
+            $path = $slot['path'];
+            $mime = $slot['mime'];
+            $name = $slot['name'];
+
+            $tasks[$label] = static function () use ($applicantName, $label, $disk, $path, $mime, $name): array {
+                try {
+                    $part = app(AnalyzeApplicantDocumentsWithAi::class)->analyzeSlot(
+                        $applicantName,
+                        $label,
+                        $disk,
+                        $path,
+                        $mime,
+                        $name,
+                    );
+
+                    return [
+                        'ok' => true,
+                        'fields' => $part['fields'],
+                        'model' => $part['model'],
+                        'error' => null,
+                    ];
+                } catch (LlmRequestException $e) {
+                    return [
+                        'ok' => false,
+                        'fields' => [],
+                        'model' => null,
+                        'error' => [
+                            'message' => $e->getMessage(),
+                            'code' => $e->getCode(),
+                        ],
+                    ];
+                } catch (Throwable $e) {
+                    // Non-LLM hard failures (missing file, oversize) should fail the whole analyze.
+                    throw $e;
+                }
+            };
+        }
+
+        /** @var array<string, array{ok: bool, fields: array<string, mixed>, model: ?string, error: ?array{message: string, code: int|string|null}}> $raw */
+        $raw = Concurrency::driver('process')->run($tasks);
+
+        $slotFields = [];
+        $models = [];
+        $failures = 0;
+        $lastFailure = null;
+        $passportMrz = [];
+        $dobSource = null;
+
+        foreach (['cv', 'language_cert', 'education_cert', 'passport'] as $label) {
+            if (! isset($raw[$label]) || ! is_array($raw[$label])) {
+                $failures++;
+                continue;
+            }
+
+            $row = $raw[$label];
+            if (($row['ok'] ?? false) !== true) {
+                $failures++;
+                $message = is_array($row['error'] ?? null)
+                    ? (string) ($row['error']['message'] ?? 'AI slot failed')
+                    : 'AI slot failed';
+                $code = is_array($row['error'] ?? null) ? ($row['error']['code'] ?? null) : null;
+                $lastFailure = new LlmRequestException($message, is_int($code) ? $code : null);
+                continue;
+            }
+
+            $fields = is_array($row['fields'] ?? null) ? $row['fields'] : [];
+            $processed = $this->postProcessSlotFields($label, $fields);
+            $slotFields[$label] = $processed['fields'];
+            if (is_string($row['model'] ?? null) && $row['model'] !== '') {
+                $models[] = $row['model'];
+            }
+            if ($processed['passportMrz'] !== []) {
+                $passportMrz = $processed['passportMrz'];
+            }
+            if ($processed['dobFromMrz']) {
+                $dobSource = 'mrz';
+            }
+        }
+
+        return [
+            'slotFields' => $slotFields,
+            'models' => $models,
+            'failures' => $failures,
+            'lastFailure' => $lastFailure,
+            'passportMrz' => $passportMrz,
+            'dobSource' => $dobSource,
+            'parallel' => true,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $fields
+     * @return array{fields: array<string, mixed>, passportMrz: array<string, mixed>, dobFromMrz: bool}
+     */
+    private function postProcessSlotFields(string $slotLabel, array $fields): array
+    {
+        if ($slotLabel !== 'passport') {
+            return ['fields' => $fields, 'passportMrz' => [], 'dobFromMrz' => false];
+        }
+
+        $mrzApplied = $this->applyPassportMrz($fields);
+
+        return [
+            'fields' => $mrzApplied['fields'],
+            'passportMrz' => $mrzApplied['mrz'] ?? [],
+            'dobFromMrz' => ($mrzApplied['dob_from_mrz'] ?? false) === true,
         ];
     }
 
@@ -238,7 +465,7 @@ class AnalyzeApplicantDocumentsWithAi
         $options = [
             'task' => AiTask::ANALYZE_DOCUMENTS,
             'temperature' => 0,
-            'max_tokens' => 1200,
+            'max_tokens' => max(256, (int) config('joinera.ai.analyze_documents.max_tokens', 4096)),
         ];
 
         // OpenRouter PDF plugin only — Gemini/Anthropic use native inline PDF/image parts.
@@ -255,10 +482,6 @@ class AnalyzeApplicantDocumentsWithAi
             ];
         }
 
-        $mrzHint = $slotLabel === 'passport'
-            ? ' If a passport MRZ (machine-readable zone) is visible, include mrz_text with the raw MRZ lines exactly.'
-            : '';
-
         $chat = $this->llm->chat([
             [
                 'role' => 'system',
@@ -269,14 +492,7 @@ class AnalyzeApplicantDocumentsWithAi
                 'content' => [
                     [
                         'type' => 'text',
-                        'text' => "Applicant display name so far: {$applicantName}\n"
-                            ."Document slot: {$slotLabel}\n"
-                            .'Extract Joinera profile fields from this document. Return ONLY compact JSON with keys among: '
-                            .'suggested_name, date_of_birth, preferred_occupation, about, education, education_entries, '
-                            .'experiences, skills, languages, driving_licenses, desired_path, mrz_text. '
-                            .'Use ISO date YYYY-MM-DD for date_of_birth. Use CEFR A1-C2 or native for languages[].level. '
-                            .'Do not invent names, employers, degrees, languages, or dates not supported by the document. '
-                            .'Leave keys out rather than guessing.'.$mrzHint,
+                        'text' => $this->extractionPrompt($applicantName, $slotLabel),
                     ],
                     $filePart,
                 ],
@@ -287,6 +503,39 @@ class AnalyzeApplicantDocumentsWithAi
             'fields' => $this->decodeFields($chat->content),
             'model' => $chat->model,
         ];
+    }
+
+    private function extractionPrompt(string $applicantName, string $slotLabel): string
+    {
+        $focus = match ($slotLabel) {
+            'cv' => 'Focus on experiences, skills, education_entries, about, work_residence_note, preferred_occupation, and languages when present on the CV.',
+            'language_cert' => 'Focus on languages with CEFR levels (A1–C2 or native) from this certificate.',
+            'education_cert' => 'Focus on education summary and education_entries (degrees, schools, programs, dates, status).',
+            'passport' => 'Focus on suggested_name, date_of_birth, and mrz_text when an MRZ is visible.',
+            default => 'Extract every grounded profile field supported by this document.',
+        };
+
+        $mrzHint = $slotLabel === 'passport'
+            ? ' If a passport MRZ (machine-readable zone) is visible, include mrz_text with the raw MRZ lines exactly.'
+            : '';
+
+        return "Applicant display name so far: {$applicantName}\n"
+            ."Document slot: {$slotLabel}\n"
+            ."{$focus}\n"
+            .'Extract Joinera profile fields from this document. Return ONLY compact JSON with keys among: '
+            .'suggested_name, date_of_birth, preferred_occupation, about, work_residence_note, education, education_entries, '
+            .'experiences, skills, languages, driving_licenses, desired_path, mrz_text.'."\n"
+            .'Shapes:'."\n"
+            .'- education_entries: list of {level, institution, program, start, end, status, grade_note}'."\n"
+            .'- experiences: list of {title, organization, location, start, end, current, description}'."\n"
+            .'- skills: list of {name, level} (level may be null; optional source explicit|inferred)'."\n"
+            .'- languages: list of {language, level} with CEFR A1-C2 or native'."\n"
+            .'- work_residence_note: short note on work permit / residence / visa status when the CV states it'."\n"
+            .'Use ISO date YYYY-MM-DD for date_of_birth. '
+            .'Extract EVERY grounded skill, education entry, and experience supported by the document '
+            .'(including skills clearly entailed by job titles/duty bullets). '
+            .'Do not invent names, employers, degrees, languages, or dates not supported by the document. '
+            .'Leave keys out rather than guessing.'.$mrzHint;
     }
 
     /**
@@ -345,15 +594,18 @@ class AnalyzeApplicantDocumentsWithAi
             }
         }
 
-        foreach (['education_entries', 'experiences', 'skills'] as $key) {
-            $existing = $this->arrayField($base, $key);
-            $extra = $this->arrayField($incoming, $key);
-            if ($existing === [] && $extra !== []) {
-                $base[$key] = $extra;
-            } elseif ($existing !== [] && $extra !== []) {
-                $base[$key] = array_merge($existing, $extra);
-            }
-        }
+        $base['education_entries'] = MergeProfileStructuredLists::mergeEducationEntries(
+            $this->arrayField($base, 'education_entries'),
+            $this->arrayField($incoming, 'education_entries'),
+        );
+        $base['experiences'] = MergeProfileStructuredLists::mergeExperiences(
+            $this->arrayField($base, 'experiences'),
+            $this->arrayField($incoming, 'experiences'),
+        );
+        $base['skills'] = MergeProfileStructuredLists::mergeSkills(
+            $this->arrayField($base, 'skills'),
+            $this->arrayField($incoming, 'skills'),
+        );
 
         $langMap = [];
         foreach ($this->languageEntries($base) as $row) {
@@ -400,7 +652,7 @@ class AnalyzeApplicantDocumentsWithAi
         $out = [];
         foreach ($slotFields as $label => $fields) {
             $summary = [];
-            foreach (['suggested_name', 'date_of_birth', 'preferred_occupation', 'about', 'education', 'desired_path'] as $key) {
+            foreach (['suggested_name', 'date_of_birth', 'preferred_occupation', 'about', 'work_residence_note', 'education', 'desired_path'] as $key) {
                 $value = $this->stringField($fields, $key);
                 if ($value !== null) {
                     $summary[$key] = $value;
@@ -590,11 +842,16 @@ class AnalyzeApplicantDocumentsWithAi
         return $out;
     }
 
+    /**
+     * Explicit "Fill profile from documents" replaces extracted fields with the new AI result.
+     */
     private function applyResult(User $user, Profile $profile, CvParseResult $result): void
     {
         if ($result->autoApplyBlocked) {
             return;
         }
+
+        $replaced = [];
 
         $suggestedName = $result->effectiveSuggestedName();
         if ($suggestedName !== null) {
@@ -602,29 +859,22 @@ class AnalyzeApplicantDocumentsWithAi
         }
 
         foreach ($result->presentStructuredFields() as $field => $value) {
-            if ($profile->isFieldEdited($field)) {
-                continue;
-            }
-
-            if ($field === 'languages' && is_array($value)) {
-                $profile->languages = MergeProfileLanguages::merge(
-                    is_array($profile->languages) ? $profile->languages : [],
-                    $value
-                );
-                continue;
-            }
-
-            $current = $profile->{$field};
-            if (is_array($current) && $current !== []) {
-                continue;
-            }
-            if (is_string($current) && trim($current) !== '') {
-                continue;
-            }
-
             $profile->{$field} = $value;
+            $replaced[] = $field;
         }
 
-        $profile->syncEducationFromEntriesIfEmpty();
+        if (in_array('education_entries', $replaced, true) && ! in_array('education', $replaced, true)) {
+            $profile->syncEducationFromEntries();
+            if ($profile->fieldHasParseContent('education')) {
+                $replaced[] = 'education';
+            }
+        } else {
+            $profile->syncEducationFromEntriesIfEmpty();
+        }
+
+        if ($replaced !== []) {
+            $profile->master_cv_body = null;
+            $profile->clearEditedFlags($replaced);
+        }
     }
 }

@@ -5,6 +5,7 @@ namespace App\Services\Ai;
 use App\Contracts\LlmClient;
 use App\Exceptions\AiUnavailableException;
 use App\Exceptions\LlmRequestException;
+use App\Services\Documents\PdfPageImageRenderer;
 use App\Support\LlmChatResult;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -12,6 +13,11 @@ use Throwable;
 
 class OpenAiLlmClient implements LlmClient
 {
+    public function __construct(
+        private readonly PdfPageImageRenderer $pdfRenderer = new PdfPageImageRenderer,
+    ) {
+    }
+
     public function chat(array $messages, array $options = []): LlmChatResult
     {
         $apiKey = trim((string) config('joinera.ai.openai.api_key'));
@@ -30,7 +36,8 @@ class OpenAiLlmClient implements LlmClient
             throw new LlmRequestException('OpenAI model is not configured.');
         }
 
-        $normalized = $this->normalizeMessages($messages);
+        $maxPdfPages = max(1, (int) config('joinera.ai.analyze_documents.pdf_image_max_pages', 4));
+        $normalized = $this->normalizeMessages($messages, $maxPdfPages);
         if ($normalized['has_unsupported_pdf']) {
             throw new LlmRequestException(
                 'OpenAI chat completions cannot accept PDF file parts; try another provider.',
@@ -46,11 +53,17 @@ class OpenAiLlmClient implements LlmClient
             'messages' => $normalized['messages'],
         ];
 
-        if (array_key_exists('temperature', $options)) {
+        // GPT-5 / o-series reject temperature and use max_completion_tokens.
+        if (array_key_exists('temperature', $options) && $this->modelSupportsTemperature($model)) {
             $payload['temperature'] = (float) $options['temperature'];
         }
         if (array_key_exists('max_tokens', $options)) {
-            $payload['max_tokens'] = (int) $options['max_tokens'];
+            $maxTokens = (int) $options['max_tokens'];
+            if ($this->modelUsesMaxCompletionTokens($model)) {
+                $payload['max_completion_tokens'] = $maxTokens;
+            } else {
+                $payload['max_tokens'] = $maxTokens;
+            }
         }
 
         $baseUrl = rtrim((string) config('joinera.ai.openai.base_url', 'https://api.openai.com/v1'), '/');
@@ -117,7 +130,12 @@ class OpenAiLlmClient implements LlmClient
             }
 
             $skipProvider = $status === 401 || $status === 403;
+            $unsupportedParam = $status === 400 && (
+                str_contains(strtolower($message), 'unsupported parameter')
+                || str_contains(strtolower($message), 'unsupported_value')
+            );
             $retryable = $skipProvider
+                || $unsupportedParam
                 || $status === 429
                 || $status >= 500
                 || $this->looksLikeOverloaded($message);
@@ -157,7 +175,7 @@ class OpenAiLlmClient implements LlmClient
      * @param  list<array{role: string, content: mixed}>  $messages
      * @return array{messages: list<array{role: string, content: mixed}>, has_unsupported_pdf: bool}
      */
-    private function normalizeMessages(array $messages): array
+    private function normalizeMessages(array $messages, int $maxPdfPages): array
     {
         $out = [];
         $hasUnsupportedPdf = false;
@@ -193,7 +211,14 @@ class OpenAiLlmClient implements LlmClient
                     continue;
                 }
                 if ($type === 'file') {
-                    $hasUnsupportedPdf = true;
+                    $converted = $this->convertPdfFilePartToImages($part, $maxPdfPages);
+                    if ($converted === []) {
+                        $hasUnsupportedPdf = true;
+                        continue;
+                    }
+                    foreach ($converted as $imagePart) {
+                        $parts[] = $imagePart;
+                    }
                 }
             }
 
@@ -206,6 +231,61 @@ class OpenAiLlmClient implements LlmClient
             'messages' => $out,
             'has_unsupported_pdf' => $hasUnsupportedPdf,
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $part
+     * @return list<array{type: string, image_url: array{url: string}}>
+     */
+    private function convertPdfFilePartToImages(array $part, int $maxPdfPages): array
+    {
+        $file = $part['file'] ?? null;
+        if (! is_array($file)) {
+            return [];
+        }
+
+        $fileData = $file['file_data'] ?? null;
+        if (! is_string($fileData) || $fileData === '') {
+            return [];
+        }
+
+        $pdfBytes = $this->decodePdfDataUri($fileData);
+        if ($pdfBytes === null) {
+            return [];
+        }
+
+        $uris = $this->pdfRenderer->renderPdfBytesToPngDataUris($pdfBytes, $maxPdfPages);
+        if ($uris === []) {
+            return [];
+        }
+
+        $images = [];
+        foreach ($uris as $uri) {
+            $images[] = [
+                'type' => 'image_url',
+                'image_url' => ['url' => $uri],
+            ];
+        }
+
+        return $images;
+    }
+
+    private function decodePdfDataUri(string $fileData): ?string
+    {
+        if (preg_match('#^data:application/pdf;base64,(.+)$#s', $fileData, $m)) {
+            $decoded = base64_decode($m[1], true);
+
+            return is_string($decoded) && $decoded !== '' ? $decoded : null;
+        }
+
+        // Raw base64 without data-URI prefix.
+        if (preg_match('#^[A-Za-z0-9+/=\s]+$#', $fileData)) {
+            $decoded = base64_decode(preg_replace('/\s+/', '', $fileData) ?? '', true);
+
+            return is_string($decoded) && $decoded !== '' ? $decoded : null;
+        }
+
+        return null;
     }
 
     private function looksLikeInsufficientCredit(string $message): bool
@@ -227,5 +307,35 @@ class OpenAiLlmClient implements LlmClient
             || str_contains($lower, 'high demand')
             || str_contains($lower, 'temporarily unavailable')
             || str_contains($lower, 'rate limit');
+    }
+
+    /**
+     * GPT-5 / o-series chat models reject temperature.
+     */
+    private function modelSupportsTemperature(string $model): bool
+    {
+        $m = strtolower(trim($model));
+        if ($m === '') {
+            return true;
+        }
+
+        if (preg_match('/\b(gpt-5|o1|o3|o4)(-|$)/i', $m) === 1) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Newer OpenAI models require max_completion_tokens instead of max_tokens.
+     */
+    private function modelUsesMaxCompletionTokens(string $model): bool
+    {
+        $m = strtolower(trim($model));
+        if ($m === '') {
+            return false;
+        }
+
+        return preg_match('/\b(gpt-5|o1|o3|o4)(-|$)/i', $m) === 1;
     }
 }

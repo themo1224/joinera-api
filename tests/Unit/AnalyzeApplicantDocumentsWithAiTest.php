@@ -188,6 +188,96 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
         }
     }
 
+    #[Test]
+    public function it_merges_skills_and_education_across_slots_and_dedupes(): void
+    {
+        Storage::fake('local');
+        $user = $this->makeApplicantWithFourDocs('Anna Schmidt');
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'skills' => [
+                ['name' => 'HACCP', 'level' => null],
+                ['name' => 'Service', 'level' => null],
+            ],
+            'experiences' => [
+                ['title' => 'Koch', 'organization' => 'Hotel A', 'start' => '2020'],
+            ],
+            'education_entries' => [
+                ['level' => 'Abitur', 'institution' => 'School A', 'start' => '2016'],
+            ],
+        ], JSON_UNESCAPED_UNICODE));
+        $fake->queueContent('{}');
+        $fake->queueContent(json_encode([
+            'skills' => [
+                ['name' => 'haccp', 'level' => 'advanced'],
+                ['name' => 'Teamwork', 'level' => null],
+            ],
+            'education_entries' => [
+                ['level' => 'Abitur', 'institution' => 'School A', 'start' => '2016', 'status' => 'completed'],
+                ['level' => 'Ausbildung', 'institution' => 'Berufsschule', 'program' => 'Koch'],
+            ],
+        ], JSON_UNESCAPED_UNICODE));
+        $fake->queueContent('{}');
+
+        $result = $this->makeService($fake)->handle($user);
+        $profile = $result['profile']->fresh();
+
+        $skillNames = collect($profile->skills)->pluck('name')->map(fn ($n) => mb_strtolower((string) $n))->all();
+        $this->assertContains('haccp', $skillNames);
+        $this->assertContains('service', $skillNames);
+        $this->assertContains('teamwork', $skillNames);
+        $this->assertCount(3, $profile->skills);
+
+        $this->assertCount(2, $profile->education_entries);
+        $this->assertFalse($result['ingestion']->meta['parallel_slots'] ?? true);
+    }
+
+    #[Test]
+    public function it_replaces_existing_partial_profile_fields_on_analyze(): void
+    {
+        Storage::fake('local');
+        $user = $this->makeApplicantWithFourDocs('Anna Schmidt');
+        $profile = $user->ensureProfile();
+        $profile->skills = [['name' => 'Excel', 'level' => null]];
+        $profile->education_entries = [['level' => 'Mittlere Reife', 'institution' => 'Old School']];
+        $profile->experiences = [['title' => 'Aushilfe', 'organization' => 'Cafe']];
+        $profile->about = 'Old about from previous CV';
+        $profile->master_cv_body = 'Stale master CV body';
+        $profile->save();
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'about' => 'New about from documents',
+            'skills' => [
+                ['name' => 'excel', 'level' => 'B1'],
+                ['name' => 'Word', 'level' => null],
+            ],
+            'education_entries' => [
+                ['level' => 'Abitur', 'institution' => 'New School'],
+            ],
+            'experiences' => [
+                ['title' => 'Koch', 'organization' => 'Hotel'],
+            ],
+        ], JSON_UNESCAPED_UNICODE));
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+
+        $result = $this->makeService($fake)->handle($user->fresh(['cvAsset', 'profileDocumentAssets']));
+        $profile = $result['profile']->fresh();
+
+        $this->assertSame('New about from documents', $profile->about);
+        $this->assertNull($profile->master_cv_body);
+        $skillNames = collect($profile->skills)->pluck('name')->map(fn ($n) => mb_strtolower((string) $n))->all();
+        $this->assertContains('excel', $skillNames);
+        $this->assertContains('word', $skillNames);
+        $this->assertCount(1, $profile->education_entries);
+        $this->assertSame('New School', $profile->education_entries[0]['institution'] ?? null);
+        $this->assertCount(1, $profile->experiences);
+        $this->assertSame('Koch', $profile->experiences[0]['title'] ?? null);
+    }
+
     private function makeService(FakeLlmClient $fake): AnalyzeApplicantDocumentsWithAi
     {
         return new AnalyzeApplicantDocumentsWithAi(

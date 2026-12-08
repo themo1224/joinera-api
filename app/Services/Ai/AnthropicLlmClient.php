@@ -43,7 +43,8 @@ class AnthropicLlmClient implements LlmClient
         if ($converted['system'] !== null && $converted['system'] !== '') {
             $payload['system'] = $converted['system'];
         }
-        if (array_key_exists('temperature', $options)) {
+        // Claude 4.5 / 5.x reject temperature ("deprecated for this model").
+        if (array_key_exists('temperature', $options) && $this->modelSupportsTemperature($model)) {
             $payload['temperature'] = (float) $options['temperature'];
         }
 
@@ -296,6 +297,24 @@ class AnthropicLlmClient implements LlmClient
         }
 
         return null;
+    }
+
+    /**
+     * Newer Claude Messages models (4.5 / 5.x) reject temperature as deprecated.
+     */
+    private function modelSupportsTemperature(string $model): bool
+    {
+        $normalized = strtolower(trim($model));
+        if ($normalized === '') {
+            return true;
+        }
+
+        // claude-sonnet-5-5, claude-haiku-5-5, claude-opus-4-5, claude-sonnet-4.5, …
+        if (preg_match('/claude-(opus|sonnet|haiku)-([5-9](?:[.-]|$)|4[.-]?5)/', $normalized) === 1) {
+            return false;
+        }
+
+        return true;
     }
 
     private function looksLikeInsufficientCredit(string $message): bool

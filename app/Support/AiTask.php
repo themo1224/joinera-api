@@ -19,6 +19,10 @@ final class AiTask
 
     public const MODE_B_FORM_MAP = 'mode_b_form_map';
 
+    public const MODE_B_UNEXPECTED_CONTROLS = 'mode_b_unexpected_controls';
+
+    public const MODE_B_CONFIRM = 'mode_b_confirm';
+
     /**
      * @return list<string>
      */
@@ -31,6 +35,8 @@ final class AiTask
             self::GENERATE_CV_TEXT,
             self::MODE_B_STEP_NAV,
             self::MODE_B_FORM_MAP,
+            self::MODE_B_UNEXPECTED_CONTROLS,
+            self::MODE_B_CONFIRM,
         ];
     }
 }

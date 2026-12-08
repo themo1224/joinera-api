@@ -64,6 +64,7 @@ class AnthropicLlmClientTest extends TestCase
                 && $request->hasHeader('x-api-key', 'sk-ant-test')
                 && ($data['system'] ?? null) === 'Extract JSON only.'
                 && ($data['model'] ?? null) === 'claude-sonnet-5-5'
+                && ! array_key_exists('temperature', $data)
                 && is_array($data['messages'] ?? null)
                 && ($data['messages'][0]['content'][1]['type'] ?? null) === 'document';
         });

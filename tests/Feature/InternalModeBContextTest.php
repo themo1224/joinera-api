@@ -66,6 +66,7 @@ class InternalModeBContextTest extends TestCase
             ->assertJsonPath('candidate.city', ['Berlin'])
             ->assertJsonPath('candidate.education', 'Mittlere Reife')
             ->assertJsonPath('candidate.desired_path', 'ausbildung')
+            ->assertJsonPath('candidate.desired_path_types', ['ausbildung'])
             ->assertJsonPath('candidate.willing_to_relocate', true)
             ->assertJsonPath('candidate.company', 'IU Duales Studium')
             ->assertJsonPath(
@@ -185,6 +186,26 @@ class InternalModeBContextTest extends TestCase
             ->assertOk();
 
         $this->assertArrayNotHasKey('resume', $response->json());
+    }
+
+    public function test_company_context_survives_undecryptable_site_secret(): void
+    {
+        $application = $this->makeApplicationWithArtifacts();
+
+        // Corrupt ciphertext as if APP_KEY drifted — company-site context must not 500.
+        SiteIdentity::query()
+            ->where('user_id', $application->user_id)
+            ->where('site', $application->site)
+            ->update([
+                'secret' => 'eyJpdiI6ImJhZCIsInZhbHVlIjoiYmFkIiwibWFjIjoiYmFkIiwidGFnIjoiIn0=',
+            ]);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->getJson('/api/v1/internal/mode-b/applications/'.$application->id)
+            ->assertOk()
+            ->assertJsonPath('site_login', 'cand@azubiyo.test')
+            ->assertJsonPath('site_secret', null)
+            ->assertJsonPath('apply_target', 'board');
     }
 
     public function test_candidate_pack_is_sparse_when_profile_and_mailbox_missing(): void

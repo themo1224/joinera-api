@@ -20,6 +20,10 @@ class ModeBThankYouKpi
      *     eligibleAttempts: int,
      *     thankYouSuccesses: int,
      *     eligibleThankYouRate: float|null,
+     *     captchaExcludedAttempts: int,
+     *     captchaExcludedDenominator: int,
+     *     captchaExcludedThankYouRate: float|null,
+     *     meetsCaptchaExcludedGoal50: bool|null,
      *     challengeOnEligibleRate: float|null,
      *     topStopReasons: list<array{code: string, count: int}>,
      *     byAts: list<array{
@@ -75,6 +79,14 @@ class ModeBThankYouKpi
             ->filter(fn (ApplyAttempt $attempt): bool => $attempt->kind === ApplyAttemptKind::Challenge)
             ->count();
 
+        $captchaExcluded = $eligible
+            ->filter(fn (ApplyAttempt $attempt): bool => $this->isCaptchaExcluded($attempt))
+            ->count();
+        $captchaExcludedDenominator = max(0, $eligibleCount - $captchaExcluded);
+        $captchaExcludedRate = $captchaExcludedDenominator > 0
+            ? round($thankYouSuccesses / $captchaExcludedDenominator, 4)
+            : null;
+
         $topStopReasons = $this->topStopReasons($eligible);
 
         $byAts = $this->byAtsBreakdown($eligible);
@@ -92,6 +104,10 @@ class ModeBThankYouKpi
             'eligibleAttempts' => $eligibleCount,
             'thankYouSuccesses' => $thankYouSuccesses,
             'eligibleThankYouRate' => $eligibleCount > 0 ? round($thankYouSuccesses / $eligibleCount, 4) : null,
+            'captchaExcludedAttempts' => $captchaExcluded,
+            'captchaExcludedDenominator' => $captchaExcludedDenominator,
+            'captchaExcludedThankYouRate' => $captchaExcludedRate,
+            'meetsCaptchaExcludedGoal50' => $captchaExcludedRate !== null ? $captchaExcludedRate >= 0.5 : null,
             'challengeOnEligibleRate' => $eligibleCount > 0 ? round($challengeCount / $eligibleCount, 4) : null,
             'topStopReasons' => $topStopReasons,
             'byAts' => $byAts,
@@ -105,6 +121,52 @@ class ModeBThankYouKpi
             'plan43Signals' => $this->plan43Signals($eligible),
             'staffResidual' => $this->staffResidual($eligible, $eligibleCount),
         ];
+    }
+
+    /**
+     * Captcha blocks are excluded from the Mode B success denominator.
+     * Covers Staff captcha challenges, solver misconfig/timeouts, and form_plan.block captcha.
+     */
+    public function isCaptchaExcluded(ApplyAttempt $attempt): bool
+    {
+        if ($this->isThankYouSuccess($attempt)) {
+            return false;
+        }
+
+        $code = $this->normalizeStopReason($attempt->stop_reason);
+
+        if ($code === '' && $attempt->kind === ApplyAttemptKind::Challenge) {
+            return true;
+        }
+
+        if ($code !== '' && (
+            $code === BlockEvent::KIND_CAPTCHA
+            || str_starts_with($code, 'captcha')
+            || str_contains($code, 'recaptcha')
+            || str_contains($code, 'hcaptcha')
+            || str_contains($code, 'turnstile')
+            || str_contains($code, 'friendlycaptcha')
+            || str_contains($code, 'frc_')
+            || str_contains($code, 'anti_robot')
+            || str_contains($code, 'hard_captcha')
+        )) {
+            return true;
+        }
+
+        $plan = is_array($attempt->form_plan) ? $attempt->form_plan : [];
+        $blockKind = strtolower(trim((string) data_get($plan, 'block.kind', '')));
+        if ($blockKind !== '' && (
+            $blockKind === BlockEvent::KIND_CAPTCHA
+            || str_starts_with($blockKind, 'captcha')
+            || str_contains($blockKind, 'recaptcha')
+            || str_contains($blockKind, 'hcaptcha')
+            || str_contains($blockKind, 'turnstile')
+            || str_contains($blockKind, 'friendlycaptcha')
+        )) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -217,6 +279,7 @@ class ModeBThankYouKpi
             'board_only_apply_url',
             'homepage_only_apply_url',
             'weak_company_apply_url',
+            'search_results_apply_url',
             'apply_url_not_found',
             'cap_reached',
             'site_cooldown',
@@ -280,6 +343,7 @@ class ModeBThankYouKpi
             'cookie_consent',
             'ai_form_map',
             'ai_step_nav',
+            'ai_unexpected',
             'resume',
         ];
 

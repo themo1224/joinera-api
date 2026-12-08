@@ -127,7 +127,48 @@ class InternalModeBFormMapTest extends TestCase
             ->assertJsonPath('mappings', []);
     }
 
-    public function test_select_value_must_match_options(): void
+    public function test_select_near_miss_folds_to_option(): void
+    {
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'mappings' => [
+                [
+                    'field_id' => 'hobby',
+                    'action' => 'map',
+                    'value' => 'musik',
+                    'confidence' => 0.95,
+                    'source_key' => 'candidate.about',
+                    'reason' => 'case fold',
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->postJson('/api/v1/internal/mode-b/form-map', [
+                'snapshot' => [
+                    'schema_version' => 1,
+                    'page' => ['url' => 'https://example.test/apply', 'title' => 'Apply'],
+                    'fields' => [
+                        [
+                            'id' => 'hobby',
+                            'name' => 'hobby',
+                            'label' => 'Interessen*',
+                            'type' => 'select',
+                            'required' => true,
+                            'options' => ['Bitte wählen', 'Musik', 'Sport'],
+                        ],
+                    ],
+                    'candidate' => ['about' => 'Interessen: Musik'],
+                    'unmapped_field_ids' => ['hobby'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('mappings.0.action', 'map')
+            ->assertJsonPath('mappings.0.value', 'Musik');
+    }
+
+    public function test_required_select_unknown_value_best_effort_maps(): void
     {
         $fake = new FakeLlmClient;
         $fake->queueContent(json_encode([
@@ -164,8 +205,63 @@ class InternalModeBFormMapTest extends TestCase
                 ],
             ])
             ->assertOk()
-            ->assertJsonPath('mappings.0.action', 'staff')
-            ->assertJsonPath('mappings.0.value', null);
+            ->assertJsonPath('mappings.0.action', 'map')
+            ->assertJsonPath('mappings.0.value', 'Musik');
+    }
+
+    public function test_binary_softgarden_custom_q_maps_ja(): void
+    {
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'mappings' => [
+                [
+                    'field_id' => 'antworten_313',
+                    'action' => 'map',
+                    'value' => 'nein',
+                    'confidence' => 0.88,
+                    'source_key' => 'apply_intent',
+                    'reason' => 'No prior Ausbildung in pack; question is binary eligibility',
+                ],
+            ],
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->postJson('/api/v1/internal/mode-b/form-map', [
+                'snapshot' => [
+                    'schema_version' => 1,
+                    'page' => [
+                        'url' => 'https://bms.edeka.de/candidate/formapply',
+                        'title' => 'Ausbildung Lagerlogistik',
+                    ],
+                    'fields' => [
+                        [
+                            'id' => 'antworten_313',
+                            'name' => 'antworten[313]',
+                            'label' => 'Hast Du bereits eine Ausbildung im Handel abgeschlossen?',
+                            'type' => 'select',
+                            'required' => true,
+                            'options' => ['Bitte wählen...', 'ja', 'nein'],
+                        ],
+                    ],
+                    'candidate' => [
+                        'name' => 'Ada Lovelace',
+                        'listing_title' => 'Ausbildung zur Fachkraft für Lagerlogistik',
+                        'company' => 'EDEKA',
+                    ],
+                    'nearby_question_labels' => [
+                        'Wann willst Du Deine Ausbildung / Studium beginnen?',
+                        'Hast Du bereits eine Ausbildung im Handel abgeschlossen?',
+                    ],
+                    'unmapped_field_ids' => ['antworten_313'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('source', 'ai')
+            ->assertJsonPath('mappings.0.field_id', 'antworten_313')
+            ->assertJsonPath('mappings.0.action', 'map')
+            ->assertJsonPath('mappings.0.value', 'nein')
+            ->assertJsonPath('mappings.0.confidence', 0.88);
     }
 
     public function test_invalid_snapshot_returns_422(): void

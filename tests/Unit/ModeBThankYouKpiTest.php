@@ -51,6 +51,11 @@ class ModeBThankYouKpiTest extends TestCase
         $this->assertSame(4, $snapshot['eligibleAttempts']);
         $this->assertSame(1, $snapshot['thankYouSuccesses']);
         $this->assertSame(0.25, $snapshot['eligibleThankYouRate']);
+        // Captcha challenge excluded from denominator: 1 success / (4 eligible - 1 captcha) = 0.3333
+        $this->assertSame(1, $snapshot['captchaExcludedAttempts']);
+        $this->assertSame(3, $snapshot['captchaExcludedDenominator']);
+        $this->assertSame(0.3333, $snapshot['captchaExcludedThankYouRate']);
+        $this->assertFalse($snapshot['meetsCaptchaExcludedGoal50']);
         $this->assertSame(0.25, $snapshot['challengeOnEligibleRate']);
         $this->assertSame([
             ['code' => 'captcha', 'count' => 1],
@@ -66,6 +71,31 @@ class ModeBThankYouKpiTest extends TestCase
         $this->assertSame(0.25, $snapshot['staffResidual']['residualChallengeRate']);
         $this->assertSame(1, $snapshot['staffResidual']['residualKinds']['captcha']);
         $this->assertSame(0, $snapshot['staffResidual']['nonResidualChallengeCount']);
+    }
+
+    public function test_captcha_solver_stops_are_excluded_from_goal_denominator(): void
+    {
+        ApplyAttempt::factory()->success('ok-1')->create([
+            'created_at' => now()->subDay(),
+            'form_plan' => ['confirmation' => ['detected' => true]],
+        ]);
+        ApplyAttempt::factory()->retryable('captcha_solver_not_configured')->create([
+            'created_at' => now()->subDay(),
+            'form_plan' => ['steps' => [['step' => 1]], 'block' => ['kind' => 'captcha']],
+        ]);
+        ApplyAttempt::factory()->retryable('stuck_next_no_progress')->create([
+            'created_at' => now()->subDay(),
+            'form_plan' => ['steps' => [['step' => 1, 'action' => 'stuck_next']]],
+        ]);
+
+        $snapshot = (new ModeBThankYouKpi)->snapshot(7);
+
+        $this->assertSame(3, $snapshot['eligibleAttempts']);
+        $this->assertSame(1, $snapshot['thankYouSuccesses']);
+        $this->assertSame(1, $snapshot['captchaExcludedAttempts']);
+        $this->assertSame(2, $snapshot['captchaExcludedDenominator']);
+        $this->assertSame(0.5, $snapshot['captchaExcludedThankYouRate']);
+        $this->assertTrue($snapshot['meetsCaptchaExcludedGoal50']);
     }
 
     public function test_snapshot_breaks_down_by_ats_and_softgarden_slice(): void

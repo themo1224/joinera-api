@@ -4,9 +4,11 @@ use App\Http\Controllers\ApplicantController;
 use App\Http\Controllers\ApplyLimitsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\IdentityReadinessController;
+use App\Http\Controllers\InternalModeBConfirmController;
 use App\Http\Controllers\InternalModeBContextController;
 use App\Http\Controllers\InternalModeBFormMapController;
 use App\Http\Controllers\InternalModeBStepNavController;
+use App\Http\Controllers\InternalModeBUnexpectedControlsController;
 use App\Http\Controllers\ListingImportController;
 use App\Http\Controllers\StaffListingController;
 use App\Http\Controllers\MailboxController;
@@ -43,6 +45,8 @@ Route::prefix('v1')->group(function () {
             ->whereIn('kind', ['cv', 'cover', 'passport', 'language_cert', 'education_cert']);
         Route::post('step-nav', InternalModeBStepNavController::class);
         Route::post('form-map', InternalModeBFormMapController::class);
+        Route::post('unexpected-controls', InternalModeBUnexpectedControlsController::class);
+        Route::post('confirm', InternalModeBConfirmController::class);
     });
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -89,6 +93,7 @@ Route::prefix('v1')->group(function () {
         Route::get('users/{user}/profile/cv/preview', [StaffProfileController::class, 'previewCv'])->middleware('staff');
         Route::post('users/{user}/profile/parse', [StaffProfileController::class, 'parse'])->middleware('staff');
         Route::post('users/{user}/profile/documents', [StaffProfileController::class, 'storeDocument'])->middleware('staff');
+        Route::get('users/{user}/profile/documents/{kind}', [StaffProfileController::class, 'downloadDocument'])->middleware('staff');
         Route::post('users/{user}/profile/analyze-documents', [StaffProfileController::class, 'analyzeDocuments'])->middleware('staff');
         Route::get('ai/readiness', [StaffAiReadinessController::class, 'show'])->middleware('staff');
         Route::get('ai/health', [StaffAiHealthController::class, 'show'])->middleware('staff');

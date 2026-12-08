@@ -102,6 +102,9 @@ return [
         // hard-fail listings may not refresh). Default off for full-scan parity.
         // Prod enable: human-approve listings.country index if EXPLAIN requires it.
         'rematch_listing_prefilter' => (bool) env('JOINERA_REMATCH_LISTING_PREFILTER', false),
+        // Default proposed list hides weak / adjacent-ladder rows below this score.
+        // Staff can pass includeWeak=1 to widen.
+        'min_proposed_rank_score' => max(0, min(100, (int) env('JOINERA_MIN_PROPOSED_RANK_SCORE', 60))),
     ],
 
     'apply' => [
@@ -156,12 +159,31 @@ return [
             // Empty = driver default (OPENROUTER_MODEL / GEMINI_MODEL). Set e.g. openai/gpt-4o-mini.
             'model' => trim((string) env('JOINERA_MODE_B_AI_FORM_MAP_MODEL', '')),
         ],
+        // Unexpected / blocking controls (Dokument-Typ, required selects, consent, modals).
+        'ai_unexpected_controls' => [
+            'enabled' => filter_var(env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS_MIN_CONFIDENCE', 0.7))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS_TIMEOUT', 30)),
+            'max_tokens' => max(128, (int) env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS_MAX_TOKENS', 900)),
+            'model' => trim((string) env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS_MODEL', '')),
+        ],
+        // Thank-you / page-state second opinion after heuristic confirmSuccess miss.
+        'ai_confirm' => [
+            'enabled' => filter_var(env('JOINERA_MODE_B_AI_CONFIRM', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_CONFIRM_MIN_CONFIDENCE', 0.75))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_CONFIRM_TIMEOUT', 20)),
+            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_CONFIRM_MAX_TOKENS', 350)),
+            'model' => trim((string) env('JOINERA_MODE_B_AI_CONFIRM_MODEL', '')),
+        ],
     ],
     // P0-13 preparing_docs: cover (+ CV when category differs) via LlmClient + PdfRenderer.
     'docs' => [
         'disk' => env('JOINERA_DOCS_DISK', 'local'),
         'regenerate_max_per_hour' => max(1, (int) env('JOINERA_DOCS_REGENERATE_MAX_PER_HOUR', 3)),
         'listing_description_max_chars' => max(200, (int) env('JOINERA_DOCS_LISTING_DESCRIPTION_MAX_CHARS', 2000)),
+        // Cover letters were truncating mid-word at 900; keep headroom for German closings.
+        'cover_letter_max_tokens' => max(400, (int) env('JOINERA_DOCS_COVER_LETTER_MAX_TOKENS', 1800)),
+        'cv_about_max_tokens' => max(200, (int) env('JOINERA_DOCS_CV_ABOUT_MAX_TOKENS', 800)),
     ],
     // Staff document ingestion (CV / passport / certs). Matching engine untouched.
     'documents' => [
@@ -182,6 +204,14 @@ return [
         'driver' => env('JOINERA_AI_DRIVER', 'routed'),
         // PHPUnit only: set true in a test to exercise live key/credit probes (Http::fake).
         'force_readiness_check' => false,
+        // Staff analyze-documents (4 slots: CV + language + education + passport).
+        'analyze_documents' => [
+            // Parallel slot LLM calls via Laravel Concurrency (process). Gemini always sequential.
+            'parallel' => filter_var(env('JOINERA_AI_ANALYZE_PARALLEL', true), FILTER_VALIDATE_BOOL),
+            'max_tokens' => max(256, (int) env('JOINERA_AI_ANALYZE_MAX_TOKENS', 4096)),
+            // When OpenAI is used as PDF fallback, rasterize at most this many pages to images.
+            'pdf_image_max_pages' => max(1, (int) env('JOINERA_AI_OPENAI_PDF_MAX_PAGES', 4)),
+        ],
         'openai' => [
             'api_key' => env('OPENAI_API_KEY'),
             'base_url' => rtrim((string) env('OPENAI_BASE_URL', 'https://api.openai.com/v1'), '/'),
@@ -228,6 +258,22 @@ return [
             ),
             'mode_b_step_nav' => \App\Support\AiTaskChain::fromEnv(
                 'JOINERA_AI_TASK_MODE_B_STEP_NAV',
+                [
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                ],
+            ),
+            'mode_b_unexpected_controls' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_UNEXPECTED_CONTROLS',
+                [
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                ],
+            ),
+            'mode_b_confirm' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_CONFIRM',
                 [
                     ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],

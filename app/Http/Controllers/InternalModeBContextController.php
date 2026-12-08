@@ -11,8 +11,10 @@ use App\Models\SiteIdentity;
 use App\Services\Apply\BuildModeBResumePayload;
 use App\Support\ApplyUrlPreference;
 use App\Support\ModeBCandidatePack;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -67,6 +69,10 @@ class InternalModeBContextController extends Controller
         // Plan 42 — optional mid-flow / confirm_only seed for worker retries.
         $resume = app(BuildModeBResumePayload::class)->forApplication($application);
 
+        // Board credentials are optional for company-site applies. A DecryptException
+        // (APP_KEY drift vs ciphertext) must not 500 the whole Mode B context pack.
+        [$siteLogin, $siteSecret] = $this->safeSiteCredentials($identity);
+
         $payload = [
             'user_id' => (int) $application->user_id,
             'site_id' => (string) $application->site,
@@ -74,8 +80,8 @@ class InternalModeBContextController extends Controller
             'listing_url' => $application->listing?->url,
             'apply_url' => $applyUrl,
             'apply_target' => $applyTarget,
-            'site_login' => $identity?->site_login,
-            'site_secret' => $identity?->secret,
+            'site_login' => $siteLogin,
+            'site_secret' => $siteSecret,
             'candidate' => $candidate,
             'artifacts' => [
                 'cv' => $cv,
@@ -221,6 +227,28 @@ class InternalModeBContextController extends Controller
             'url' => $prefix.'/artifacts/'.$kind->value,
             'filename' => $filename,
         ];
+    }
+
+    /**
+     * @return array{0: ?string, 1: ?string} site_login, site_secret
+     */
+    private function safeSiteCredentials(?SiteIdentity $identity): array
+    {
+        if ($identity === null) {
+            return [null, null];
+        }
+
+        try {
+            return [$identity->site_login, $identity->secret];
+        } catch (DecryptException $e) {
+            Log::warning('mode_b.context.site_secret_decrypt_failed', [
+                'site_identity_id' => $identity->id,
+                'site' => $identity->site,
+                'message' => $e->getMessage(),
+            ]);
+
+            return [$identity->site_login, null];
+        }
     }
 
     private function coverLetterText(Application $application): ?string

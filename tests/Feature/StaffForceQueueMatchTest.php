@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\ListingKind;
 use App\Enums\MatchHardSkipReason;
 use App\Enums\MatchStatus;
 use App\Jobs\PrepareApplicationDocsJob;
 use App\Models\Application;
 use App\Models\CandidateListingMatch;
 use App\Models\Listing;
+use App\Models\Profile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -41,9 +43,10 @@ class StaffForceQueueMatchTest extends TestCase
             ->for($listing)
             ->hardSkip(MatchHardSkipReason::Industry)
             ->withSoftSignals([
-                'language_level' => [
+                'position' => [
                     'mismatch' => true,
-                    'reason' => 'language_code_mismatch',
+                    'quality' => 'none',
+                    'reason' => 'title_no_overlap',
                 ],
             ])
             ->create();
@@ -54,7 +57,7 @@ class StaffForceQueueMatchTest extends TestCase
             ->assertJsonPath('match.status', 'queued')
             ->assertJsonPath('match.hardSkipReason', null)
             ->assertJsonPath('match.forceQueuedBy', $staff->id)
-            ->assertJsonPath('match.softSignals.language_level.reason', 'language_code_mismatch')
+            ->assertJsonPath('match.softSignals.position.reason', 'title_no_overlap')
             ->assertJsonPath('match.listingSource', 'ausbildung.de')
             ->assertJsonPath('application.status', 'queued')
             ->assertJsonPath('application.site', 'ausbildung.de')
@@ -68,8 +71,8 @@ class StaffForceQueueMatchTest extends TestCase
         $this->assertNotNull($match->force_queued_at);
         $this->assertNotNull($match->queued_at);
         $this->assertSame(
-            'language_code_mismatch',
-            $match->soft_signals['language_level']['reason'] ?? null,
+            'title_no_overlap',
+            $match->soft_signals['position']['reason'] ?? null,
         );
 
         $this->assertSame(1, Application::query()->count());
@@ -79,6 +82,37 @@ class StaffForceQueueMatchTest extends TestCase
         $this->assertSame($match->id, $application->candidate_listing_match_id);
         $this->assertNotSame(ApplicationStatus::Submitted, $application->status);
         $this->assertSame($application->id, $response->json('application.id'));
+    }
+
+    public function test_force_queue_bypasses_path_type_skip(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        Profile::factory()->for($candidate)->create([
+            'desired_path' => 'ausbildung',
+            'desired_path_types' => ['ausbildung'],
+        ]);
+        $listing = Listing::factory()->forSource('azubiyo')->create([
+            'kind' => ListingKind::Ausbildung,
+            'title' => 'Duales Studium Informatik (B.Sc.)',
+            'apply_url' => 'https://karriere.employer.test/jobs/dual/apply',
+        ]);
+
+        $match = CandidateListingMatch::factory()
+            ->for($candidate)
+            ->for($listing)
+            ->hardSkip(MatchHardSkipReason::PathType)
+            ->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->assertOk()
+            ->assertJsonPath('match.status', 'queued')
+            ->assertJsonPath('match.hardSkipReason', null)
+            ->assertJsonPath('application.status', 'queued');
+
+        $this->assertSame(MatchStatus::Queued, $match->fresh()->status);
+        $this->assertSame(1, Application::query()->count());
     }
 
     public function test_repeat_force_queue_on_queued_match_returns_409(): void

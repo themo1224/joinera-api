@@ -3,11 +3,13 @@
 namespace Tests\Feature;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\ListingKind;
 use App\Enums\MatchStatus;
 use App\Jobs\PrepareApplicationDocsJob;
 use App\Models\Application;
 use App\Models\CandidateListingMatch;
 use App\Models\Listing;
+use App\Models\Profile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -43,9 +45,10 @@ class StaffQueueSelectedMatchesTest extends TestCase
             ->for($listing)
             ->proposed()
             ->withSoftSignals([
-                'language_level' => [
+                'position' => [
                     'mismatch' => true,
-                    'reason' => 'language_code_mismatch',
+                    'quality' => 'none',
+                    'reason' => 'title_no_overlap',
                 ],
             ])
             ->create();
@@ -58,7 +61,7 @@ class StaffQueueSelectedMatchesTest extends TestCase
             ->assertJsonPath('total', 1)
             ->assertJsonPath('matches.0.status', 'proposed')
             ->assertJsonPath('matches.0.listingTitle', 'Proposed Job')
-            ->assertJsonPath('matches.0.softSignals.language_level.reason', 'language_code_mismatch')
+            ->assertJsonPath('matches.0.softSignals.position.reason', 'title_no_overlap')
             ->assertJsonPath('applyCap.cap', 10)
             ->assertJsonPath('applyCap.remaining', 10)
             ->assertJsonPath('applyCap.used', 0);
@@ -132,6 +135,34 @@ class StaffQueueSelectedMatchesTest extends TestCase
             ])
             ->assertStatus(409)
             ->assertJsonPath('code', 'match_not_proposed');
+    }
+
+    public function test_queue_selected_rejects_disallowed_path_type(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        Profile::factory()->for($candidate)->create([
+            'desired_path' => 'ausbildung',
+            'desired_path_types' => ['ausbildung'],
+        ]);
+
+        $listing = Listing::factory()->forSource('azubiyo')->create([
+            'kind' => ListingKind::Ausbildung,
+            'title' => 'Duales Studium BWL (B.A.)',
+            'apply_url' => 'https://karriere.employer.test/jobs/dual/apply',
+        ]);
+        $match = CandidateListingMatch::factory()->for($candidate)->for($listing)->proposed()->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/queue-selected', [
+                'userId' => $candidate->id,
+                'matchIds' => [$match->id],
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'path_type_not_allowed');
+
+        $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);
+        $this->assertSame(0, Application::query()->count());
     }
 
     public function test_queue_selected_rejects_board_only_apply_url(): void

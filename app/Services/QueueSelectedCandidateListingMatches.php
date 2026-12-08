@@ -7,10 +7,13 @@ use App\Enums\Role;
 use App\Exceptions\ApplyCapExceededException;
 use App\Exceptions\MatchNotProposedException;
 use App\Exceptions\MissingCompanyApplyUrlException;
+use App\Exceptions\PathTypeNotAllowedException;
 use App\Models\Application;
 use App\Models\CandidateListingMatch;
+use App\Models\Profile;
 use App\Models\User;
 use App\Support\ApplyUrlPreference;
+use App\Support\DetectListingPathType;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -20,6 +23,7 @@ class QueueSelectedCandidateListingMatches
     public function __construct(
         private readonly CreateQueuedApplicationFromMatch $createQueuedApplication,
         private readonly ResolveApplyCapUsage $resolveApplyCapUsage,
+        private readonly DetectListingPathType $detectPathType = new DetectListingPathType,
     ) {
     }
 
@@ -68,9 +72,12 @@ class QueueSelectedCandidateListingMatches
             }
 
             $matches->loadMissing('listing');
+            $candidate->loadMissing('profile');
+            $profile = $candidate->profile ?? $candidate->ensureProfile();
 
             foreach ($matches as $match) {
                 $this->assertUsableCompanyApplyUrl($match);
+                $this->assertPathTypeAllowed($match, $profile);
             }
 
             $queuedMatches = [];
@@ -118,6 +125,24 @@ class QueueSelectedCandidateListingMatches
 
         if ($reason !== null) {
             throw new MissingCompanyApplyUrlException($reason, $reason);
+        }
+    }
+
+    private function assertPathTypeAllowed(CandidateListingMatch $match, Profile $profile): void
+    {
+        $allowed = $profile->desiredPathTypes();
+        if ($allowed === []) {
+            return;
+        }
+
+        $listing = $match->listing;
+        if ($listing === null) {
+            throw new PathTypeNotAllowedException;
+        }
+
+        $detected = $this->detectPathType->handle($listing);
+        if (! in_array($detected, $allowed, true)) {
+            throw new PathTypeNotAllowedException;
         }
     }
 }

@@ -139,7 +139,14 @@ class CreateQueuedApplicationFromMatchTest extends TestCase
     {
         $staff = User::factory()->staff()->create();
         $applicant = $this->createEligibleApplicant($staff, language: 'fa', city: 'Berlin');
+        $profile = $applicant->profile;
+        $this->assertNotNull($profile);
+        $profile->preferred_occupation = 'Full-Stack Entwickler';
+        $profile->save();
+        $applicant->unsetRelation('profile');
+
         $listing = Listing::factory()->forSource('azubiyo')->create([
+            'title' => 'Koch in der Systemküche',
             'category' => 'IT',
             'country' => 'DE',
             'education_requirement' => null,
@@ -147,12 +154,12 @@ class CreateQueuedApplicationFromMatchTest extends TestCase
             'language_requirement' => 'de C1',
         ]);
 
-        $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
+        $match = app(UpsertCandidateListingMatch::class)->handle($applicant->fresh(), $listing);
 
         $this->assertNotNull($match);
         $this->assertSame(MatchStatus::Proposed, $match->status);
         $this->assertIsArray($match->soft_signals);
-        $this->assertSame('language_code_mismatch', $match->soft_signals['language_level']['reason']);
+        $this->assertSame('none', $match->soft_signals['position']['quality'] ?? null);
         $this->assertSame(0, Application::query()->count());
     }
 

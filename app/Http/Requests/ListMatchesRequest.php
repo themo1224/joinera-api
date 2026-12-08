@@ -33,6 +33,8 @@ class ListMatchesRequest extends FormRequest
             ])],
             'page' => ['sometimes', 'integer', 'min:1'],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:100'],
+            // When true, proposed list includes weak / adjacent-ladder rows below the default floor.
+            'includeWeak' => ['sometimes', 'boolean'],
         ];
     }
 }

@@ -70,6 +70,7 @@ final class HardRuleListings
             'company' => 'Fixture GmbH',
             'city' => 'Berlin',
             'url' => 'https://jobs.joinera.test/fixture/'.$key,
+            'apply_url' => 'https://karriere.fixture.test/jobs/'.$key.'/apply',
             'category' => $attrs['category'],
             'country' => $attrs['country'],
             'education_requirement' => $attrs['education_requirement'],

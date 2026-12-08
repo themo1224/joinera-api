@@ -32,7 +32,7 @@ class ListingFactory extends Factory
             'company' => fake()->company(),
             'city' => fake()->randomElement(['Berlin', 'Hamburg', 'Munich', 'Cologne']),
             'url' => 'https://jobs.joinera.test/'.$externalId,
-            'apply_url' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/'.$externalId.'/apply',
             'description' => null,
             'language_requirement' => null,
             'education_requirement' => null,

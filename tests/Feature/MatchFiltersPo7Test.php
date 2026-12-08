@@ -176,6 +176,25 @@ class MatchFiltersPo7Test extends TestCase
         app(ApproveReviewMatch::class)->handle($match);
     }
 
+    public function test_approve_review_skips_when_company_apply_url_missing(): void
+    {
+        $listing = Listing::factory()->forSource('azubiyo')->create([
+            'url' => 'https://www.azubiyo.de/stellenanzeigen/board-only/',
+            'apply_url' => null,
+        ]);
+        $match = CandidateListingMatch::factory()
+            ->for($listing)
+            ->create([
+                'status' => MatchStatus::Review,
+                'hard_skip_reason' => null,
+            ]);
+
+        $updated = app(ApproveReviewMatch::class)->handle($match);
+
+        $this->assertSame(MatchStatus::Skipped, $updated->status);
+        $this->assertSame(MatchHardSkipReason::MissingCompanyApplyUrl, $updated->hard_skip_reason);
+    }
+
     /**
      * @param  list<string>  $pathTypes
      * @param  list<string>  $keywords

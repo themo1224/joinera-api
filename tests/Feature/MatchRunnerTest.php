@@ -117,11 +117,18 @@ class MatchRunnerTest extends TestCase
         $this->assertSame(MatchHardSkipReason::Education, $match->hard_skip_reason);
     }
 
-    public function test_soft_language_mismatch_alone_does_not_skip(): void
+    public function test_occupation_title_none_hard_skips(): void
     {
         $staff = User::factory()->staff()->create();
         $applicant = $this->createEligibleApplicant($staff, language: 'fa', city: 'Berlin');
+        $profile = $applicant->profile;
+        $this->assertNotNull($profile);
+        $profile->preferred_occupation = 'Full-Stack Entwickler';
+        $profile->save();
+        $applicant->unsetRelation('profile');
+
         $listing = Listing::factory()->create([
+            'title' => 'Koch in der Systemküche',
             'category' => 'IT',
             'country' => 'DE',
             'education_requirement' => null,
@@ -129,13 +136,42 @@ class MatchRunnerTest extends TestCase
             'language_requirement' => 'de C1',
         ]);
 
-        $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
+        $match = app(UpsertCandidateListingMatch::class)->handle($applicant->fresh(), $listing);
+
+        $this->assertNotNull($match);
+        $this->assertSame(MatchStatus::Skipped, $match->status);
+        $this->assertSame(MatchHardSkipReason::Occupation, $match->hard_skip_reason);
+        $this->assertIsArray($match->soft_signals);
+        $this->assertSame('none', $match->soft_signals['position']['quality'] ?? null);
+        $this->assertLessThan(60, $match->rank_score);
+        $this->assertArrayNotHasKey('language_level', $match->soft_signals ?? []);
+    }
+
+    public function test_occupation_title_partial_still_proposes(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $applicant = $this->createEligibleApplicant($staff);
+        $profile = $applicant->profile;
+        $this->assertNotNull($profile);
+        $profile->preferred_occupation = 'Fachinformatiker Anwendungsentwicklung';
+        $profile->save();
+        $applicant->unsetRelation('profile');
+
+        $listing = Listing::factory()->create([
+            'title' => 'Fachinformatiker Systemintegration (m/w/d)',
+            'category' => 'IT',
+            'country' => 'DE',
+            'education_requirement' => null,
+            'city' => 'Berlin',
+            'language_requirement' => null,
+        ]);
+
+        $match = app(UpsertCandidateListingMatch::class)->handle($applicant->fresh(), $listing);
 
         $this->assertNotNull($match);
         $this->assertSame(MatchStatus::Proposed, $match->status);
         $this->assertNull($match->hard_skip_reason);
-        $this->assertIsArray($match->soft_signals);
-        $this->assertSame('language_code_mismatch', $match->soft_signals['language_level']['reason']);
+        $this->assertSame('partial', $match->soft_signals['position']['quality'] ?? null);
     }
 
     public function test_ineligible_candidate_creates_no_match(): void
@@ -252,10 +288,10 @@ class MatchRunnerTest extends TestCase
             MatchStatus::Skipped,
             CandidateListingMatch::query()->where('listing_id', $skip->id)->value('status'),
         );
-        $this->assertSame(
-            100,
-            CandidateListingMatch::query()->where('listing_id', $pass->id)->value('rank_score'),
-        );
+        $rank = CandidateListingMatch::query()->where('listing_id', $pass->id)->value('rank_score');
+        $this->assertIsInt($rank);
+        $this->assertGreaterThanOrEqual(38, $rank);
+        $this->assertLessThanOrEqual(58, $rank);
     }
 
     public function test_rematch_prefilter_preserves_proposed_and_skips_excluded_hard_fails(): void

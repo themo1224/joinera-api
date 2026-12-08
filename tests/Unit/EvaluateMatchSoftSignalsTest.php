@@ -10,120 +10,118 @@ use Tests\TestCase;
 
 class EvaluateMatchSoftSignalsTest extends TestCase
 {
-    public function test_matching_language_code_and_city_yields_no_soft_signals(): void
+    public function test_strong_title_match_and_industry_family(): void
     {
         $result = $this->evaluate(
-            $this->profile(language: 'de', city: 'Berlin'),
-            SoftRuleListings::make('languageB1German'),
+            $this->profile(occupation: 'Full-Stack Entwickler', industry: 'IT'),
+            SoftRuleListings::make('titleFullStack'),
         );
 
         $this->assertFalse($result['has_soft_mismatch']);
-        $this->assertNull($result['soft_signals']);
-    }
-
-    public function test_language_code_mismatch_flags_language_level(): void
-    {
-        $result = $this->evaluate(
-            $this->profile(language: 'fa', city: 'Berlin'),
-            SoftRuleListings::make('languageDeC1'),
-        );
-
-        $this->assertTrue($result['has_soft_mismatch']);
-        $this->assertSame('language_code_mismatch', $result['soft_signals']['language_level']['reason']);
-        $this->assertSame('de', $result['soft_signals']['language_level']['listing_language']);
-        $this->assertSame('C1', $result['soft_signals']['language_level']['listing_level']);
-        $this->assertArrayNotHasKey('hard_skip_reason', $result);
-    }
-
-    public function test_de_plus_en_covers_english(): void
-    {
-        $result = $this->evaluate(
-            $this->profile(language: 'de+en', city: 'Berlin'),
-            SoftRuleListings::make('languageEnglish'),
-        );
-
-        $this->assertFalse($result['has_soft_mismatch']);
-        $this->assertNull($result['soft_signals']);
-    }
-
-    public function test_missing_language_requirement_skips_language_branch(): void
-    {
-        $result = $this->evaluate(
-            $this->profile(language: 'fa', city: 'Berlin'),
-            SoftRuleListings::make('noLanguageReq'),
-        );
-
-        $this->assertFalse($result['has_soft_mismatch']);
-        $this->assertNull($result['soft_signals']);
-    }
-
-    public function test_berlin_matches_plz_prefixed_listing_city(): void
-    {
-        $result = $this->evaluate(
-            $this->profile(language: 'de', city: 'Berlin', province: 'BE'),
-            SoftRuleListings::make('cityBerlinPlz'),
-        );
-
-        $this->assertFalse($result['has_soft_mismatch']);
-        $this->assertNull($result['soft_signals']);
-    }
-
-    public function test_city_mismatch_flags_location_soft_signal(): void
-    {
-        $result = $this->evaluate(
-            $this->profile(language: 'de', city: 'Munich', province: 'BY'),
-            SoftRuleListings::make('cityBerlinPlz'),
-        );
-
-        $this->assertTrue($result['has_soft_mismatch']);
-        $this->assertSame('city_mismatch', $result['soft_signals']['location']['reason']);
-        $this->assertSame('12435 Berlin', $result['soft_signals']['location']['listing_city']);
-        $this->assertContains('munich', $result['soft_signals']['location']['profile_cities']);
+        $this->assertSame('strong', $result['soft_signals']['position']['quality']);
+        $this->assertContains($result['soft_signals']['position']['reason'], [
+            'title_strong_match',
+            'occupation_family_match',
+        ]);
+        $this->assertSame('family_match', $result['soft_signals']['industry']['fit']);
+        $this->assertSame('it', $result['soft_signals']['industry']['family']);
         $this->assertArrayNotHasKey('language_level', $result['soft_signals']);
+        $this->assertSame('city_match', $result['soft_signals']['location']['fit']);
     }
 
-    public function test_empty_profile_cities_skips_location_signal(): void
+    public function test_partial_title_token_overlap(): void
     {
         $result = $this->evaluate(
-            Profile::make([
-                'industry' => 'IT',
-                'city' => null,
-                'province' => 'BY',
-                'language' => 'de',
-            ]),
-            SoftRuleListings::make('cityBerlinPlz'),
+            $this->profile(occupation: 'Elektroniker', industry: 'elektriker'),
+            SoftRuleListings::make('titleElektriker'),
         );
 
         $this->assertFalse($result['has_soft_mismatch']);
-        $this->assertNull($result['soft_signals']);
+        $this->assertContains($result['soft_signals']['position']['quality'], ['strong', 'partial']);
+        $this->assertNotSame('none', $result['soft_signals']['position']['quality']);
     }
 
-    public function test_empty_listing_city_skips_location_signal(): void
+    public function test_no_title_overlap_flags_soft_mismatch(): void
     {
         $result = $this->evaluate(
-            $this->profile(language: 'de', city: 'Berlin'),
-            SoftRuleListings::make('noCity'),
+            $this->profile(occupation: 'Full-Stack Entwickler', industry: 'IT'),
+            SoftRuleListings::make('titleUnrelated'),
+        );
+
+        $this->assertTrue($result['has_soft_mismatch']);
+        $this->assertSame('none', $result['soft_signals']['position']['quality']);
+        $this->assertSame('title_no_overlap', $result['soft_signals']['position']['reason']);
+        $this->assertTrue($result['soft_signals']['position']['mismatch']);
+    }
+
+    public function test_empty_occupation_skips_position_signal(): void
+    {
+        $result = $this->evaluate(
+            $this->profile(occupation: null, industry: 'IT'),
+            SoftRuleListings::make('titleFullStack'),
         );
 
         $this->assertFalse($result['has_soft_mismatch']);
-        $this->assertNull($result['soft_signals']);
+        $this->assertArrayNotHasKey('position', $result['soft_signals'] ?? []);
+        $this->assertSame('family_match', $result['soft_signals']['industry']['fit']);
     }
 
-    public function test_has_soft_mismatch_true_only_when_payload_present(): void
+    public function test_language_ignored_but_city_emits_location_signal(): void
     {
-        $mismatch = $this->evaluate(
-            $this->profile(language: 'fa', city: 'Berlin'),
-            SoftRuleListings::make('languageDeC1'),
-        );
-        $clean = $this->evaluate(
-            $this->profile(language: 'de', city: 'Berlin'),
-            SoftRuleListings::make('languageB1German'),
+        $profile = Profile::make([
+            'industry' => 'IT',
+            'preferred_occupation' => 'Full-Stack Entwickler',
+            'language' => 'fa',
+            'city' => 'Munich',
+            'province' => 'BY',
+            'willing_to_relocate' => false,
+        ]);
+        $listing = SoftRuleListings::make('titleFullStack');
+        $listing->city = 'Hamburg';
+        $listing->language_requirement = 'de C1';
+
+        $result = $this->evaluate($profile, $listing);
+
+        $this->assertFalse($result['has_soft_mismatch']);
+        $this->assertSame('strong', $result['soft_signals']['position']['quality']);
+        $this->assertArrayNotHasKey('language_level', $result['soft_signals']);
+        $this->assertSame('city_mismatch', $result['soft_signals']['location']['fit']);
+    }
+
+    public function test_pflegehelfer_is_adjacent_soft_mismatch_for_fachkraft_goal(): void
+    {
+        $result = $this->evaluate(
+            $this->profile(occupation: 'Pflegefachkraft', industry: 'pflegefachkraft'),
+            SoftRuleListings::make('titlePflegehelfer'),
         );
 
-        $this->assertTrue($mismatch['has_soft_mismatch']);
-        $this->assertNotNull($mismatch['soft_signals']);
-        $this->assertFalse($clean['has_soft_mismatch']);
-        $this->assertNull($clean['soft_signals']);
+        $this->assertTrue($result['has_soft_mismatch']);
+        $this->assertSame('adjacent', $result['soft_signals']['position']['quality']);
+        $this->assertSame('adjacent_ladder_below_goal', $result['soft_signals']['position']['reason']);
+    }
+
+    public function test_no_category_skips_industry_signal(): void
+    {
+        $result = $this->evaluate(
+            $this->profile(occupation: 'Full-Stack Entwickler', industry: 'IT'),
+            SoftRuleListings::make('noCategory'),
+        );
+
+        $this->assertFalse($result['has_soft_mismatch']);
+        $this->assertSame('strong', $result['soft_signals']['position']['quality']);
+        $this->assertArrayNotHasKey('industry', $result['soft_signals']);
+    }
+
+    public function test_ausbildung_title_and_pflege_industry(): void
+    {
+        $result = $this->evaluate(
+            $this->profile(occupation: 'Pflegefachkraft', industry: 'pflegefachkraft'),
+            SoftRuleListings::make('titlePflegefachkraft'),
+        );
+
+        $this->assertFalse($result['has_soft_mismatch']);
+        $this->assertSame('strong', $result['soft_signals']['position']['quality']);
+        $this->assertSame('pflegefachkraft', $result['soft_signals']['industry']['family']);
     }
 
     /**
@@ -134,16 +132,14 @@ class EvaluateMatchSoftSignalsTest extends TestCase
         return (new EvaluateMatchSoftSignals)->handle($profile, $listing);
     }
 
-    private function profile(
-        string $language,
-        string $city = 'Berlin',
-        string $province = 'BE',
-    ): Profile {
+    private function profile(?string $occupation, string $industry = 'IT'): Profile
+    {
         return Profile::make([
-            'industry' => 'IT',
-            'city' => $city,
-            'province' => $province,
-            'language' => $language,
+            'industry' => $industry,
+            'preferred_occupation' => $occupation,
+            'language' => 'de',
+            'city' => 'Berlin',
+            'province' => 'BE',
         ]);
     }
 }

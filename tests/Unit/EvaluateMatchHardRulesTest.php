@@ -222,6 +222,37 @@ class EvaluateMatchHardRulesTest extends TestCase
         $this->assertSame(MatchHardSkipReason::Industry, $result['hard_skip_reason']);
     }
 
+    public function test_missing_company_apply_url_fails(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->apply_url = null;
+        $listing->url = 'https://www.azubiyo.de/stellenanzeigen/hard-rule-missing/';
+        $listing->source = 'azubiyo';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT'),
+            $listing,
+        );
+
+        $this->assertFalse($result['eligible']);
+        $this->assertSame(MatchHardSkipReason::MissingCompanyApplyUrl, $result['hard_skip_reason']);
+    }
+
+    public function test_weak_company_apply_url_fails(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->apply_url = 'https://www.employer.example.test/';
+        $listing->source = 'arbeitsagentur.de';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT'),
+            $listing,
+        );
+
+        $this->assertFalse($result['eligible']);
+        $this->assertSame(MatchHardSkipReason::MissingCompanyApplyUrl, $result['hard_skip_reason']);
+    }
+
     public function test_dual_study_title_fails_when_profile_wants_ausbildung_only(): void
     {
         $listing = HardRuleListings::make('passAll');
@@ -235,6 +266,21 @@ class EvaluateMatchHardRulesTest extends TestCase
 
         $this->assertFalse($result['eligible']);
         $this->assertSame(MatchHardSkipReason::PathType, $result['hard_skip_reason']);
+    }
+
+    public function test_dual_study_title_passes_when_profile_allows_dual_study(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->kind = 'ausbildung';
+        $listing->title = 'Duales Studium Online Marketing (B.A.)';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT', desiredPathTypes: ['ausbildung', 'dual_study']),
+            $listing,
+        );
+
+        $this->assertTrue($result['eligible']);
+        $this->assertNull($result['hard_skip_reason']);
     }
 
     public function test_exclusion_keyword_fails_on_title(): void
@@ -251,6 +297,80 @@ class EvaluateMatchHardRulesTest extends TestCase
         $this->assertSame(MatchHardSkipReason::ExclusionKeyword, $result['hard_skip_reason']);
     }
 
+    public function test_empty_preferred_occupation_does_not_hard_skip(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->title = 'Koch in der Systemküche';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT', preferredOccupation: null),
+            $listing,
+        );
+
+        $this->assertTrue($result['eligible']);
+        $this->assertNull($result['hard_skip_reason']);
+    }
+
+    public function test_occupation_none_overlap_hard_skips(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->title = 'Koch in der Systemküche';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT', preferredOccupation: 'Full-Stack Entwickler'),
+            $listing,
+        );
+
+        $this->assertFalse($result['eligible']);
+        $this->assertSame(MatchHardSkipReason::Occupation, $result['hard_skip_reason']);
+    }
+
+    public function test_occupation_strong_overlap_passes(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->title = 'Full-Stack Entwickler (m/w/d)';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT', preferredOccupation: 'Full-Stack Entwickler'),
+            $listing,
+        );
+
+        $this->assertTrue($result['eligible']);
+        $this->assertNull($result['hard_skip_reason']);
+    }
+
+    public function test_occupation_partial_overlap_passes(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->title = 'Fachinformatiker Systemintegration (m/w/d)';
+
+        $result = $this->evaluate(
+            $this->profile(industry: 'IT', preferredOccupation: 'Fachinformatiker Anwendungsentwicklung'),
+            $listing,
+        );
+
+        $this->assertTrue($result['eligible']);
+        $this->assertNull($result['hard_skip_reason']);
+    }
+
+    public function test_exclusion_keyword_wins_before_occupation(): void
+    {
+        $listing = HardRuleListings::make('passAll');
+        $listing->title = 'Koch Marketing';
+
+        $result = $this->evaluate(
+            $this->profile(
+                industry: 'IT',
+                preferredOccupation: 'Full-Stack Entwickler',
+                exclusionKeywords: ['marketing'],
+            ),
+            $listing,
+        );
+
+        $this->assertFalse($result['eligible']);
+        $this->assertSame(MatchHardSkipReason::ExclusionKeyword, $result['hard_skip_reason']);
+    }
+
     public function test_industry_unclear_when_category_null_and_profile_has_industries(): void
     {
         $rules = new EvaluateMatchHardRules;
@@ -260,6 +380,24 @@ class EvaluateMatchHardRulesTest extends TestCase
         );
 
         $this->assertTrue($unclear);
+    }
+
+    public function test_industry_clear_when_category_null_but_title_matches_pflege_family(): void
+    {
+        $rules = new EvaluateMatchHardRules;
+        $listing = HardRuleListings::make('categoryUnknown');
+        $listing->category = null;
+        $listing->title = 'Ausbildung zum Pflegefachhelfer (Altenpflege)';
+
+        $unclear = $rules->isIndustryUnclear(
+            $this->profile(
+                industry: ['krankenhaus', 'altenpflege', 'assistenz_altenpflege'],
+                preferredOccupation: 'Pflegefachkraft',
+            ),
+            $listing,
+        );
+
+        $this->assertFalse($unclear);
     }
 
     /**
@@ -283,6 +421,7 @@ class EvaluateMatchHardRulesTest extends TestCase
         string $language = 'de',
         ?array $desiredPathTypes = null,
         ?array $exclusionKeywords = null,
+        ?string $preferredOccupation = null,
     ): Profile {
         return Profile::make([
             'industry' => $industry,
@@ -293,6 +432,7 @@ class EvaluateMatchHardRulesTest extends TestCase
             'desired_path' => 'either',
             'desired_path_types' => $desiredPathTypes,
             'exclusion_keywords' => $exclusionKeywords,
+            'preferred_occupation' => $preferredOccupation,
         ]);
     }
 }

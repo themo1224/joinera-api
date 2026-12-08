@@ -23,6 +23,7 @@ class CandidateListingMatchTest extends TestCase
         $this->assertSame('industry', MatchHardSkipReason::Industry->value);
         $this->assertSame('not_germany', MatchHardSkipReason::NotGermany->value);
         $this->assertSame('education', MatchHardSkipReason::Education->value);
+        $this->assertSame('occupation', MatchHardSkipReason::Occupation->value);
     }
 
     public function test_user_and_listing_pair_is_unique(): void

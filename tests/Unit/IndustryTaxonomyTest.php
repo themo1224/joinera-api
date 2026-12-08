@@ -23,4 +23,12 @@ class IndustryTaxonomyTest extends TestCase
         $this->assertNull(IndustryTaxonomy::familyKey(null));
         $this->assertNull(IndustryTaxonomy::familyKey(''));
     }
+
+    public function test_known_family_key_null_for_unmapped(): void
+    {
+        $this->assertSame('pflegefachkraft', IndustryTaxonomy::knownFamilyKey('altenpfleger'));
+        $this->assertNull(IndustryTaxonomy::knownFamilyKey('it'));
+        $this->assertTrue(IndustryTaxonomy::familiesCompatible('pflegefachkraft', 'pflegehelfer'));
+        $this->assertFalse(IndustryTaxonomy::familiesCompatible('pflegefachkraft', 'mfa'));
+    }
 }

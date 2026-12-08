@@ -8,6 +8,7 @@ use App\Exceptions\IntakeIdentityContextException;
 use App\Exceptions\ListingDroppedException;
 use App\Models\Listing;
 use App\Support\ApplyUrlPreference;
+use App\Support\IndustryTaxonomy;
 use Illuminate\Support\Carbon;
 
 class UpsertListing
@@ -45,6 +46,12 @@ class UpsertListing
         $externalId = is_string($externalId) && $externalId !== '' ? $externalId : null;
         $fingerprint = $this->fingerprint($title, $company, $city, $url);
         $category = $this->nullablePlainText($payload, 'category');
+        if ($category === null) {
+            $inferred = IndustryTaxonomy::inferCategoryFromTitle($title);
+            if ($inferred !== null) {
+                $category = $inferred;
+            }
+        }
         $applyUrl = ApplyUrlPreference::sanitizeStoredApplyUrl(
             $source,
             $this->nullableNormalizedUrl($payload, 'apply_url'),
@@ -59,8 +66,6 @@ class UpsertListing
         $now = Carbon::now();
 
         if ($existing !== null) {
-            $existing->last_seen_at = $now;
-
             $sanitizedExisting = ApplyUrlPreference::sanitizeStoredApplyUrl($source, $existing->apply_url);
             if ($existing->apply_url !== $sanitizedExisting) {
                 $existing->apply_url = $sanitizedExisting;
@@ -70,9 +75,22 @@ class UpsertListing
                 $existing->apply_url = $applyUrl;
             }
 
+            if (! ApplyUrlPreference::isUsableCompanyApplyUrl($source, $existing->apply_url)) {
+                throw new ListingDroppedException('Listing has no usable company apply URL.');
+            }
+
+            if (($existing->category === null || trim((string) $existing->category) === '') && $category !== null) {
+                $existing->category = $category;
+            }
+
+            $existing->last_seen_at = $now;
             $existing->save();
 
             return ['listing' => $existing, 'created' => false];
+        }
+
+        if ($applyUrl === null) {
+            throw new ListingDroppedException('Listing has no usable company apply URL.');
         }
 
         $listing = Listing::query()->create([

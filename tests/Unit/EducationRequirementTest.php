@@ -29,6 +29,8 @@ class EducationRequirementTest extends TestCase
         $this->assertTrue($this->ranks->satisfies('Master', 'beliebig'));
         $this->assertTrue($this->ranks->satisfies('Hauptschulabschluss', 'Beliebig'));
         $this->assertTrue($this->ranks->satisfies('', 'beliebig'));
+        $this->assertTrue($this->ranks->satisfies('Abitur', 'Keine Angabe'));
+        $this->assertTrue($this->ranks->satisfies('Abitur', 'Ohne Schulabschluss'));
     }
 
     public function test_fachabitur_aliases_to_fachhochschulreife_rank(): void
@@ -70,6 +72,17 @@ class EducationRequirementTest extends TestCase
             'fachabitur' => ['Fachabitur'],
             'bachelor' => ['Bachelor'],
             'master' => ['Master'],
+            'abitur_with_parenthetical' => ['Abitur (Physikwissenschaften)'],
+            'iranian_high_school_prose' => ['Iranian high school diploma (Experimental Sciences, 2007) and pre-university course (Experimental Sciences, 2008).'],
+            'hochschulabschluss' => ['Hochschulabschluss'],
         ];
+    }
+
+    public function test_free_text_and_international_aliases_rank(): void
+    {
+        $this->assertSame(3, $this->ranks->rank('Abitur (Physikwissenschaften)'));
+        $this->assertSame(3, $this->ranks->rank('Iranian high school diploma (Experimental Sciences, 2007)'));
+        $this->assertSame(4, $this->ranks->rank('Hochschulabschluss'));
+        $this->assertSame(4, $this->ranks->rank('University'));
     }
 }

@@ -13,6 +13,7 @@ class RematchCandidateAgainstListings
         private readonly ResolveCandidateEligibility $eligibility,
         private readonly UpsertCandidateListingMatch $upsertMatch,
         private readonly BuildRematchListingQuery $listingQuery,
+        private readonly DeduplicateProposedMatches $deduplicateProposed = new DeduplicateProposedMatches,
     ) {
     }
 
@@ -34,5 +35,7 @@ class RematchCandidateAgainstListings
                     $this->upsertMatch->handle($user, $listing);
                 }
             });
+
+        $this->deduplicateProposed->handle((int) $user->id);
     }
 }

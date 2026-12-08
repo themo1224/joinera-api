@@ -7,6 +7,7 @@ use App\Enums\MatchStatus;
 use App\Models\CandidateListingMatch;
 use App\Models\Listing;
 use App\Models\User;
+use App\Support\IndustryTaxonomy;
 
 class UpsertCandidateListingMatch
 {
@@ -32,6 +33,8 @@ class UpsertCandidateListingMatch
         if ($profile === null) {
             return null;
         }
+
+        $this->fillMissingCategoryFromTitle($listing);
 
         $hard = $this->hardRules->handle($profile, $listing);
 
@@ -89,5 +92,23 @@ class UpsertCandidateListingMatch
         }
 
         return $match;
+    }
+
+    private function fillMissingCategoryFromTitle(Listing $listing): void
+    {
+        $category = is_string($listing->category) ? trim($listing->category) : '';
+        if ($category !== '') {
+            return;
+        }
+
+        $inferred = IndustryTaxonomy::inferCategoryFromTitle(
+            is_string($listing->title) ? $listing->title : null,
+        );
+        if ($inferred === null) {
+            return;
+        }
+
+        $listing->category = $inferred;
+        $listing->save();
     }
 }

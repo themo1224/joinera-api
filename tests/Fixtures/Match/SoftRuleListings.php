@@ -8,38 +8,34 @@ use InvalidArgumentException;
 final class SoftRuleListings
 {
     /**
-     * @return array<string, array{city: ?string, language_requirement: ?string}>
+     * @return array<string, array{title: string, category: ?string, preferred_hint?: string}>
      */
     private static function definitions(): array
     {
         return [
-            'languageB1German' => [
-                'city' => 'Berlin',
-                'language_requirement' => 'B1 German',
+            'titleFullStack' => [
+                'title' => 'Full-Stack Entwickler (m/w/d)',
+                'category' => 'IT',
             ],
-            'languageDeC1' => [
-                'city' => 'Berlin',
-                'language_requirement' => 'de C1',
+            'titlePflegefachkraft' => [
+                'title' => 'Ausbildung zur Pflegefachkraft',
+                'category' => 'pflegefachkraft',
             ],
-            'languageEnglish' => [
-                'city' => 'Berlin',
-                'language_requirement' => 'English',
+            'titlePflegehelfer' => [
+                'title' => 'Pflegehelfer (m/w/d) in der Altenpflege',
+                'category' => 'pflegehelfer',
             ],
-            'noLanguageReq' => [
-                'city' => 'Berlin',
-                'language_requirement' => null,
+            'titleUnrelated' => [
+                'title' => 'Koch (m/w/d) in der Systemküche',
+                'category' => 'IT',
             ],
-            'cityBerlinPlz' => [
-                'city' => '12435 Berlin',
-                'language_requirement' => null,
+            'titleElektriker' => [
+                'title' => 'Elektroniker für Automatisierungstechnik',
+                'category' => 'elektriker',
             ],
-            'cityMunich' => [
-                'city' => 'Munich',
-                'language_requirement' => null,
-            ],
-            'noCity' => [
-                'city' => null,
-                'language_requirement' => null,
+            'noCategory' => [
+                'title' => 'Full-Stack Entwickler',
+                'category' => null,
             ],
         ];
     }
@@ -59,14 +55,14 @@ final class SoftRuleListings
             'external_id' => 'soft-rule-'.$key,
             'fingerprint' => hash('sha256', 'fixture|soft-rule-'.$key),
             'kind' => 'job',
-            'title' => 'Soft rule fixture '.$key,
+            'title' => $attrs['title'],
             'company' => 'Fixture GmbH',
-            'city' => $attrs['city'],
+            'city' => 'Berlin',
             'url' => 'https://jobs.joinera.test/fixture/soft/'.$key,
-            'category' => 'IT',
+            'category' => $attrs['category'],
             'country' => 'DE',
             'education_requirement' => null,
-            'language_requirement' => $attrs['language_requirement'],
+            'language_requirement' => 'de C1',
         ]);
     }
 }

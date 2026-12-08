@@ -5,9 +5,11 @@ namespace App\Services;
 use App\Enums\MatchHardSkipReason;
 use App\Models\Listing;
 use App\Models\Profile;
+use App\Support\ApplyUrlPreference;
 use App\Support\DetectListingPathType;
 use App\Support\EducationRequirement;
 use App\Support\IndustryTaxonomy;
+use App\Support\PositionTitleMatch;
 
 class EvaluateMatchHardRules
 {
@@ -22,6 +24,10 @@ class EvaluateMatchHardRules
      */
     public function handle(Profile $profile, Listing $listing): array
     {
+        if ($this->failsCompanyApplyUrl($listing)) {
+            return $this->fail(MatchHardSkipReason::MissingCompanyApplyUrl);
+        }
+
         if ($this->failsIndustry($profile, $listing)) {
             return $this->fail(MatchHardSkipReason::Industry);
         }
@@ -42,6 +48,10 @@ class EvaluateMatchHardRules
             return $this->fail(MatchHardSkipReason::ExclusionKeyword);
         }
 
+        if ($this->failsOccupation($profile, $listing)) {
+            return $this->fail(MatchHardSkipReason::Occupation);
+        }
+
         return [
             'eligible' => true,
             'hard_skip_reason' => null,
@@ -50,6 +60,8 @@ class EvaluateMatchHardRules
 
     /**
      * Profile has industries but listing category is missing or unmapped → Staff review.
+     * Empty/unmapped category is clear enough when the title already matches the
+     * preferred-occupation / industry taxonomy (e.g. Pflegefachhelfer with no category).
      */
     public function isIndustryUnclear(Profile $profile, Listing $listing): bool
     {
@@ -58,11 +70,25 @@ class EvaluateMatchHardRules
         }
 
         $category = $this->normalizeLabel($listing->category);
+        // Only blank categories are "unclear". Non-empty free-text (e.g. IT) is intentional;
+        // taxonomy inference fills nulls for Pflege/etc. so clear titles stay Proposed.
         if ($category === null) {
-            return true;
+            $title = is_string($listing->title) ? $listing->title : null;
+
+            return ! $this->titleMatchesOccupationFamilies($profile, $title);
         }
 
-        return IndustryTaxonomy::familyKey($category) === null;
+        return false;
+    }
+
+    private function failsCompanyApplyUrl(Listing $listing): bool
+    {
+        $url = ApplyUrlPreference::listingApplyUrl(
+            is_string($listing->apply_url) ? $listing->apply_url : null,
+            is_string($listing->url) ? $listing->url : null,
+        );
+
+        return ApplyUrlPreference::companyApplyUrlIssue((string) $listing->source, $url) !== null;
     }
 
     private function failsIndustry(Profile $profile, Listing $listing): bool
@@ -86,8 +112,17 @@ class EvaluateMatchHardRules
         }
 
         $categoryFamily = IndustryTaxonomy::familyKey($category);
+        if ($categoryFamily === null) {
+            return true;
+        }
 
-        return $categoryFamily === null || ! in_array($categoryFamily, $industries, true);
+        foreach ($industries as $industryFamily) {
+            if (IndustryTaxonomy::familiesCompatible($industryFamily, $categoryFamily)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private function failsGermany(Listing $listing): bool
@@ -103,8 +138,19 @@ class EvaluateMatchHardRules
 
     private function failsEducation(Profile $profile, Listing $listing): bool
     {
+        $candidate = is_string($profile->education) ? $profile->education : null;
+
+        // Free-text summaries often do not exact-match the DE ladder; fall back to
+        // the highest structured education_entries level when the scalar has no rank.
+        if ($this->educationRequirement->rank($candidate) === null) {
+            $fromEntries = $profile->highestEducationEntryLevel();
+            if (is_string($fromEntries) && $fromEntries !== '') {
+                $candidate = $fromEntries;
+            }
+        }
+
         return ! $this->educationRequirement->satisfies(
-            is_string($profile->education) ? $profile->education : null,
+            $candidate,
             is_string($listing->education_requirement) ? $listing->education_requirement : null,
         );
     }
@@ -138,6 +184,77 @@ class EvaluateMatchHardRules
         foreach ($keywords as $keyword) {
             $needle = mb_strtolower(trim($keyword));
             if ($needle !== '' && str_contains($haystack, $needle)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function failsOccupation(Profile $profile, Listing $listing): bool
+    {
+        $occupation = is_string($profile->preferred_occupation) ? $profile->preferred_occupation : null;
+        $title = is_string($listing->title) ? $listing->title : null;
+
+        $quality = PositionTitleMatch::quality($occupation, $title);
+
+        // Blank preferred_occupation → cannot evaluate → do not hard-skip.
+        if ($quality === null) {
+            return false;
+        }
+
+        if ($quality !== 'none') {
+            return false;
+        }
+
+        // Taxonomy family synonyms (e.g. Pflegefachkraft ↔ Altenpfleger / Pflegefachhelfer).
+        return ! $this->titleMatchesOccupationFamilies($profile, $title);
+    }
+
+    private function titleMatchesOccupationFamilies(Profile $profile, ?string $title): bool
+    {
+        $titleNorm = PositionTitleMatch::normalizeLabel($title);
+        if ($titleNorm === null || $titleNorm === '') {
+            return false;
+        }
+
+        $familyKeys = [];
+
+        $occupation = PositionTitleMatch::normalizeLabel(
+            is_string($profile->preferred_occupation) ? $profile->preferred_occupation : null,
+        );
+        if ($occupation !== null) {
+            $family = IndustryTaxonomy::familyKey($occupation);
+            if (is_string($family) && $family !== '') {
+                $familyKeys[] = $family;
+                if (str_starts_with($family, 'pflege')) {
+                    $familyKeys = [...$familyKeys, 'pflegefachkraft', 'pflegeassistent', 'pflegehelfer'];
+                }
+            }
+        }
+
+        foreach ($profile->industryList() as $industry) {
+            $normalized = $this->normalizeLabel($industry);
+            if ($normalized === null) {
+                continue;
+            }
+            $family = IndustryTaxonomy::familyKey($normalized);
+            if (is_string($family) && $family !== '') {
+                $familyKeys[] = $family;
+            }
+        }
+
+        $familyKeys = array_values(array_unique($familyKeys));
+        if ($familyKeys === []) {
+            return false;
+        }
+
+        foreach (IndustryTaxonomy::labelsForFamilyKeys($familyKeys) as $label) {
+            $label = mb_strtolower(trim($label));
+            if (mb_strlen($label) < 4) {
+                continue;
+            }
+            if (str_contains($titleNorm, $label)) {
                 return true;
             }
         }

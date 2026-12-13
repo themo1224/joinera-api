@@ -19,6 +19,12 @@ final class AtsHintFromUrl
 
     public const BUCKET_SWISSLIFE = 'swisslife';
 
+    public const BUCKET_SUCCESSFACTORS = 'successfactors';
+
+    public const BUCKET_UMANTIS = 'umantis';
+
+    public const BUCKET_WORKDAY = 'workday';
+
     public const BUCKET_OTHER = 'other';
 
     /**
@@ -40,6 +46,9 @@ final class AtsHintFromUrl
         self::BUCKET_RECRUITEE,
         self::BUCKET_ONLYFY,
         self::BUCKET_SWISSLIFE,
+        self::BUCKET_SUCCESSFACTORS,
+        self::BUCKET_UMANTIS,
+        self::BUCKET_WORKDAY,
         self::BUCKET_OTHER,
     ];
 
@@ -70,6 +79,30 @@ final class AtsHintFromUrl
             return self::BUCKET_SOFTGARDEN;
         }
 
+        if (
+            str_contains($host, 'successfactors')
+            || str_contains($host, 'sapsf.')
+            || str_ends_with($host, '.sapsf.eu')
+            || str_ends_with($host, '.sapsf.com')
+            || str_contains($haystack, 'successfactors.eu')
+            || str_contains($haystack, 'successfactors.com')
+            || str_contains($haystack, 'sapsf.eu')
+            || str_contains($haystack, 'sapsf.com')
+            || str_contains($haystack, 'career_job_req_id')
+            || str_contains($haystack, '/talentcommunity/apply/')
+        ) {
+            return self::BUCKET_SUCCESSFACTORS;
+        }
+
+        // Softgarden Career Site / Umantis white-label (e.g. karriere.drwolffgroup.com/Vacancies/.../Application/New).
+        if (
+            str_contains($host, 'umantis')
+            || str_contains($haystack, '.umantis.')
+            || preg_match('#/vacancies/[^/]+/application/#i', $haystack) === 1
+        ) {
+            return self::BUCKET_UMANTIS;
+        }
+
         if (str_contains($host, 'personio') || str_contains($haystack, 'jobs.personio')) {
             return self::BUCKET_PERSONIO;
         }
@@ -84,6 +117,17 @@ final class AtsHintFromUrl
             || str_contains($haystack, 'onlyfy')
         ) {
             return self::BUCKET_ONLYFY;
+        }
+
+        if (
+            str_contains($host, 'myworkdayjobs.com')
+            || str_contains($host, 'workdayjobs.com')
+            || str_contains($host, 'myworkday.com')
+            || str_contains($haystack, 'myworkdayjobs.com')
+            || str_contains($haystack, 'workdayjobs.com')
+            || preg_match('/\bwd\d+\.myworkdayjobs\.com\b/i', $haystack) === 1
+        ) {
+            return self::BUCKET_WORKDAY;
         }
 
         return self::BUCKET_OTHER;

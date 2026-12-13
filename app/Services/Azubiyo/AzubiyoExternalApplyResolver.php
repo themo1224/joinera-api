@@ -57,7 +57,11 @@ class AzubiyoExternalApplyResolver
             $resolved = $companyUrl;
         }
 
-        return ApplyUrlPreference::sanitizeStoredApplyUrl('azubiyo', $this->maybeUnwrapTrackingUrl($resolved));
+        $resolved = ApplyUrlPreference::unwrapEmbeddedHttpUrl($resolved) ?? $resolved;
+        $resolved = $this->maybeUnwrapTrackingUrl($resolved);
+        $resolved = ApplyUrlPreference::unwrapEmbeddedHttpUrl($resolved) ?? $resolved;
+
+        return ApplyUrlPreference::sanitizeStoredApplyUrl('azubiyo', $resolved);
     }
 
     /**

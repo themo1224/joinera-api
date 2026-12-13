@@ -16,7 +16,9 @@ On this machine, Hyper-V often blocks **3306** and **8000**. Use:
 | --- | --- | --- |
 | MySQL (Laragon) | `mysqld` with `--port=33060` | `127.0.0.1:33060` |
 | API | `php artisan serve --host=127.0.0.1 --port=8080` | http://127.0.0.1:8080 |
-| Queue | `php artisan queue:work database --queue=intake,match,docs,apply,alerts,default` | — |
+| Queue apply | `php artisan queue:work database --queue=apply --tries=3 --timeout=900` | — |
+| Queue docs | `php artisan queue:work database --queue=docs --tries=3 --timeout=600` | — |
+| Queue core | `php artisan queue:work database --queue=intake,match,alerts,default --tries=3 --timeout=600` | — |
 | Admin | `bun run dev -- --host 127.0.0.1 --port 3000` | http://127.0.0.1:3000 |
 
 Match `api/.env` `DB_PORT` / `APP_URL` and `admin/.env.local` `JOINERA_API_URL` to those ports. Seed demo personas once: `php artisan db:seed --class=ApplyDemoSeeder`.

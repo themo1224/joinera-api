@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'city',
     'url',
     'apply_url',
+    'apply_url_fixed_at',
     'description',
     'language_requirement',
     'education_requirement',
@@ -59,6 +60,7 @@ class Listing extends Model
             'posted_at' => 'datetime',
             'first_seen_at' => 'datetime',
             'last_seen_at' => 'datetime',
+            'apply_url_fixed_at' => 'datetime',
         ];
     }
 }

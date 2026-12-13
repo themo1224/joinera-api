@@ -87,8 +87,8 @@ class ArbeitsagenturDeListingApplyUrlUpgrader
         if ($kind === 'job') {
             return ApplyUrlPreference::preferStrongCompanyApplyUrl(
                 'arbeitsagentur.de',
-                $this->nonEmptyString($json['externeUrl'] ?? null),
-                $this->nonEmptyString($json['allianzpartnerUrl'] ?? null),
+                ApplyUrlPreference::unwrapEmbeddedHttpUrl($this->nonEmptyString($json['externeUrl'] ?? null)),
+                ApplyUrlPreference::unwrapEmbeddedHttpUrl($this->nonEmptyString($json['allianzpartnerUrl'] ?? null)),
             );
         }
 
@@ -103,8 +103,10 @@ class ArbeitsagenturDeListingApplyUrlUpgrader
 
         return ApplyUrlPreference::preferStrongCompanyApplyUrl(
             'arbeitsagentur.de',
-            $homepageUrl,
-            $this->firstExternalHttpUrl($this->nonEmptyString($angebot['inhalt'] ?? null)),
+            ApplyUrlPreference::unwrapEmbeddedHttpUrl($homepageUrl),
+            ApplyUrlPreference::unwrapEmbeddedHttpUrl(
+                $this->firstExternalHttpUrl($this->nonEmptyString($angebot['inhalt'] ?? null)),
+            ),
         );
     }
 
@@ -156,7 +158,7 @@ class ArbeitsagenturDeListingApplyUrlUpgrader
         }
 
         foreach ($matches[0] as $candidate) {
-            $candidate = rtrim($candidate, '.,;');
+            $candidate = ApplyUrlPreference::unwrapEmbeddedHttpUrl(rtrim($candidate, '.,;')) ?? rtrim($candidate, '.,;');
 
             if (ApplyUrlPreference::isBoardHost('arbeitsagentur.de', $candidate)) {
                 continue;

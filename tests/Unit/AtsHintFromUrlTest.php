@@ -28,6 +28,13 @@ class AtsHintFromUrlTest extends TestCase
             ['https://www.xing.com/jobs/onlyfy-demo', AtsHintFromUrl::BUCKET_ONLYFY],
             ['https://karriere.swisslife-select.de/apply/1', AtsHintFromUrl::BUCKET_SWISSLIFE],
             ['https://karriere.swisslife.de/jobs/1', AtsHintFromUrl::BUCKET_SWISSLIFE],
+            ['https://career5.successfactors.eu/career?company=tchibogmbhP&career_job_req_id=59226', AtsHintFromUrl::BUCKET_SUCCESSFACTORS],
+            ['https://acme.successfactors.com/sfcareer/jobreqcareer?jobId=1', AtsHintFromUrl::BUCKET_SUCCESSFACTORS],
+            ['https://career55.sapsf.eu/careers?company=helmag', AtsHintFromUrl::BUCKET_SUCCESSFACTORS],
+            ['https://jobs.helmag.com/talentcommunity/apply/1364636055/?locale=de_DE', AtsHintFromUrl::BUCKET_SUCCESSFACTORS],
+            ['https://recruitingapp-5141.de.umantis.com/Vacancies/1791/Application/New/1', AtsHintFromUrl::BUCKET_UMANTIS],
+            ['https://karriere.drwolffgroup.com/Vacancies/1418/Application/New/1', AtsHintFromUrl::BUCKET_UMANTIS],
+            ['https://lindtspruengli.wd103.myworkdayjobs.com/de-DE/LindtSpruengliGroupCareers/job/Ausbildung-zum-Koch--m-w-d-_JR103514/apply/autofillWithResume', AtsHintFromUrl::BUCKET_WORKDAY],
             ['https://careers.example.com/apply', AtsHintFromUrl::BUCKET_OTHER],
             ['', AtsHintFromUrl::BUCKET_OTHER],
         ];
@@ -39,7 +46,7 @@ class AtsHintFromUrlTest extends TestCase
 
         $this->assertSame(AtsHintFromUrl::BUCKET_SOFTGARDEN, $hint->normalizeHint('Softgarden'));
         $this->assertSame(AtsHintFromUrl::BUCKET_OTHER, $hint->normalizeHint('unknown'));
-        $this->assertSame(AtsHintFromUrl::BUCKET_OTHER, $hint->normalizeHint('workday'));
+        $this->assertSame(AtsHintFromUrl::BUCKET_WORKDAY, $hint->normalizeHint('workday'));
         $this->assertTrue($hint->isSoftgardenCurated(AtsHintFromUrl::BUCKET_SOFTGARDEN));
         $this->assertTrue($hint->isSoftgardenCurated(AtsHintFromUrl::BUCKET_SWISSLIFE));
         $this->assertFalse($hint->isSoftgardenCurated(AtsHintFromUrl::BUCKET_PERSONIO));

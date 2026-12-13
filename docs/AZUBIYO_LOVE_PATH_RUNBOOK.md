@@ -73,9 +73,11 @@ For live board proof, set `MODE_B_WORKER_MODE=live` and restart the worker.
 cd d:\dev\VC\joinera\api
 php artisan serve
 
-# 2 — queues
+# 2 — queues: one terminal each. Do not combine these --queue lists.
 cd d:\dev\VC\joinera\api
-php artisan queue:work database --queue=docs,apply,alerts,match
+php artisan queue:work database --queue=apply --tries=3 --timeout=900
+php artisan queue:work database --queue=docs --tries=3 --timeout=600
+php artisan queue:work database --queue=intake,match,alerts,default --tries=3 --timeout=600
 
 # 3 — Admin
 cd d:\dev\VC\joinera\admin

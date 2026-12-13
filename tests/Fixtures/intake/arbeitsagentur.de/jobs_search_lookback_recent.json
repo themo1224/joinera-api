@@ -1,0 +1,20 @@
+{
+  "joinera_fixture": "jobs_search_lookback_recent",
+  "stellenangebote": [
+    {
+      "hashId": "lookbackRecentHash=",
+      "beruf": "Medizinische Fachangestellte (MFA)",
+      "refnr": "LOOKBACK-RECENT-001-S",
+      "arbeitgeber": "Lookback Recent GmbH",
+      "aktuelleVeroeffentlichungsdatum": "2026-12-01",
+      "arbeitsort": {
+        "plz": 10115,
+        "ort": "Berlin",
+        "land": "Deutschland"
+      }
+    }
+  ],
+  "maxErgebnisse": "1",
+  "page": "1",
+  "size": "25"
+}

@@ -13,6 +13,7 @@ use App\Services\Azubiyo\AzubiyoIntakeAdapter;
 use App\Services\SiteIntakeAdapterRegistry;
 use App\Services\ThrowingSiteIntakeAdapter;
 use App\Services\UpsertListing;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Tests\TestCase;
@@ -57,7 +58,10 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
 
     public function test_adapter_is_instantiable_and_search_uses_fake_fixture(): void
     {
-        config(['joinera.sites.adapters.arbeitsagentur_de.max_pages' => 1]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.arbeitsagentur_de.max_pages' => 1,
+        ]);
 
         $fake = new FakeArbeitsagenturDeHttpClient;
         $adapter = new ArbeitsagenturDeIntakeAdapter($fake);
@@ -113,7 +117,10 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
 
     public function test_parse_list_unions_unique_external_ids_across_pages(): void
     {
-        config(['joinera.sites.adapters.arbeitsagentur_de.max_pages' => 5]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.arbeitsagentur_de.max_pages' => 5,
+        ]);
 
         $fake = new FakeArbeitsagenturDeHttpClient;
         $adapter = new ArbeitsagenturDeIntakeAdapter($fake);
@@ -135,7 +142,10 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
 
     public function test_search_stops_early_when_later_pages_add_no_new_ids(): void
     {
-        config(['joinera.sites.adapters.arbeitsagentur_de.max_pages' => 5]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.arbeitsagentur_de.max_pages' => 5,
+        ]);
 
         $fake = (new FakeArbeitsagenturDeHttpClient)->withPathOverrides([
             'page=2' => 'jobs_search_page_1.json',
@@ -151,10 +161,13 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
 
         $search = $adapter->search();
 
-        // Each channel: page1 + duplicate page2 → stop (2 pages × 2 channels)
-        $this->assertCount(4, $search['pages']);
-        $this->assertCount(4, $fake->requestedUrls);
+        // First keyword keeps page1 per channel; duplicate page2 is not kept.
+        $this->assertCount(2, $search['pages']);
+        $this->assertGreaterThanOrEqual(2, count($fake->requestedUrls));
         $this->assertCount(4, $adapter->parseList($search));
+        $this->assertTrue(
+            collect($fake->requestedUrls)->contains(fn (string $url): bool => str_contains($url, 'was=')),
+        );
     }
 
     public function test_parse_detail_jobs_from_fixture_returns_upsert_payload(): void
@@ -231,7 +244,7 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
 
         $this->assertSame('17885', $detail['external_id']);
         $this->assertSame('ausbildung', $detail['kind']);
-        $this->assertStringContainsString('Physiotherapeut', $detail['title'] ?? '');
+        $this->assertStringContainsString('Pflegefachkraft', $detail['title'] ?? '');
         $this->assertSame('Musteranbieter', $detail['company']);
         $this->assertSame('67071 Ludwigshafen am Rhein', $detail['city']);
         $this->assertSame($row['url'], $detail['url']);
@@ -554,5 +567,77 @@ class ArbeitsagenturDeIntakeAdapterTest extends TestCase
         $this->assertGreaterThan(0, Listing::query()->where('source', 'ausbildung.de')->count());
         $this->assertSame(0, Listing::query()->where('source', 'arbeitsagentur.de')->count());
         $this->assertGreaterThan(0, Listing::query()->where('source', 'azubiyo')->count());
+    }
+
+    public function test_search_keeps_older_job_pages_when_lookback_allows(): void
+    {
+        Carbon::setTestNow('2026-12-09 12:00:00');
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.intake_lookback_days' => 60,
+            'joinera.sites.adapters.arbeitsagentur_de.max_pages' => 5,
+        ]);
+
+        $fake = (new FakeArbeitsagenturDeHttpClient)->withPathOverrides([
+            'page=1&size=25' => 'jobs_search_lookback_recent.json',
+            'page=2&size=25' => 'jobs_search_lookback_mid.json',
+            'page=3&size=25' => 'jobs_search_lookback_old.json',
+            'page=4&size=25' => 'jobs_search_empty.json',
+            'page=0&size=20' => 'ausbildung_search_empty.json',
+        ]);
+        $adapter = new ArbeitsagenturDeIntakeAdapter($fake);
+
+        $search = $adapter->search();
+        $jobPages = array_values(array_filter(
+            $search['pages'],
+            static fn (array $page): bool => ($page['channel'] ?? null) === 'jobs',
+        ));
+        $items = $adapter->parseList($search);
+        $jobIds = array_column(
+            array_filter($items, static fn (array $item): bool => ($item['kind'] ?? null) === 'job'),
+            'external_id',
+        );
+
+        // Dec 1 + Oct 20 within 60d; Aug 1 is past lookback → stop without keeping page 3.
+        $this->assertCount(2, $jobPages);
+        $this->assertSame(['LOOKBACK-RECENT-001-S', 'LOOKBACK-MID-002-S'], array_values($jobIds));
+        $this->assertNotContains('LOOKBACK-OLD-003-S', $jobIds);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_search_stops_job_pages_when_lookback_is_tight(): void
+    {
+        Carbon::setTestNow('2026-12-09 12:00:00');
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.intake_lookback_days' => 30,
+            'joinera.sites.adapters.arbeitsagentur_de.max_pages' => 5,
+        ]);
+
+        $fake = (new FakeArbeitsagenturDeHttpClient)->withPathOverrides([
+            'page=1&size=25' => 'jobs_search_lookback_recent.json',
+            'page=2&size=25' => 'jobs_search_lookback_mid.json',
+            'page=3&size=25' => 'jobs_search_lookback_old.json',
+            'page=0&size=20' => 'ausbildung_search_empty.json',
+        ]);
+        $adapter = new ArbeitsagenturDeIntakeAdapter($fake);
+
+        $search = $adapter->search();
+        $jobPages = array_values(array_filter(
+            $search['pages'],
+            static fn (array $page): bool => ($page['channel'] ?? null) === 'jobs',
+        ));
+        $items = $adapter->parseList($search);
+        $jobIds = array_column(
+            array_filter($items, static fn (array $item): bool => ($item['kind'] ?? null) === 'job'),
+            'external_id',
+        );
+
+        // Only Dec 1 is within 30d; Oct 20 page is past lookback and not kept.
+        $this->assertCount(1, $jobPages);
+        $this->assertSame(['LOOKBACK-RECENT-001-S'], array_values($jobIds));
+
+        Carbon::setTestNow();
     }
 }

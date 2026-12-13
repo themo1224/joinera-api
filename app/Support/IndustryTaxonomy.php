@@ -22,6 +22,8 @@ final class IndustryTaxonomy
             'pflegefachkraft',
             'pflegefachmann',
             'pflegefachfrau',
+            'pflegefachmann/pflegefachfrau',
+            'pflegefachmann/-frau',
             'pflege',
             'gesundheits- und krankenpfleger',
             'gesundheits- und krankenpflegerin',
@@ -32,21 +34,34 @@ final class IndustryTaxonomy
             'krankenhaus',
             'altenpflege',
             'ambulante_pflege',
+            // Schwerpunkt human forms (board / Staff labels)
+            'ambulante pflege',
+            // EN catalog / staff search
+            'nursing',
+            'nurse',
+            'nursing specialist',
         ],
         'pflegeassistent' => [
             'pflegeassistent',
             'pflegeassistentin',
+            'pflegeassistent/in',
             'pflegefachassistent',
             'pflegefachassistentin',
             'pflegefachhelfer',
             'pflegefachhelferin',
             'krankenpflegehelfer',
             'krankenpflegehelferin',
+            'gesundheits- und krankenpflegehelfer',
+            'gesundheits- und krankenpflegehelferin',
             'altenpflegehelfer',
             'altenpflegehelferin',
             'assistenz_krankenhaus',
             'assistenz_altenpflege',
             'assistenz_ambulant',
+            'assistenz krankenhaus',
+            'assistenz altenpflege',
+            'assistenz ambulant',
+            'nursing assistant',
         ],
         'pflegehelfer' => [
             'pflegehelfer',
@@ -58,26 +73,43 @@ final class IndustryTaxonomy
             'hilfe_krankenhaus',
             'hilfe_altenpflege',
             'hilfe_ambulant',
+            'hilfe krankenhaus',
+            'hilfe altenpflege',
+            'hilfe ambulant',
+            // Care-aide board categories under Pflegehilfe Schwerpunkte
+            'altenbetreuung',
+            'krankenbetreuung',
+            'kranken- altenbetreuung',
+            'betreuungskraft',
+            'care aide',
         ],
         'mfa' => [
             'mfa',
             'medizinischer fachangestellter',
             'medizinische fachangestellte',
+            'medizinische/r fachangestellte/r',
+            'medizinischer/medizinische fachangestellte',
             'arzthelfer',
             'arzthelferin',
             'hausarztpraxis',
             'facharztpraxis',
             'klinik_mvz',
+            'klinik / mvz',
+            'klinik mvz',
+            'klinik',
+            'mvz',
         ],
         'zfa' => [
             'zfa',
             'zahnmedizinischer fachangestellter',
             'zahnmedizinische fachangestellte',
+            'zahnmedizinische/r fachangestellte/r',
             'zahnarzthelfer',
             'zahnarzthelferin',
             'zahnarztassistenz',
             'zahnarztpraxis',
             'kieferorthopaedie',
+            'kieferorthopädie',
             'oralchirurgie',
         ],
         'gastronomie' => [
@@ -88,16 +120,43 @@ final class IndustryTaxonomy
             'restaurantfachfrau',
             'fachmann für systemgastronomie',
             'fachfrau für systemgastronomie',
+            'fachmann/-frau - systemgastronomie',
             'restaurant',
             'systemgastronomie',
             'hotel_service',
+            'hotel / service',
+            'hotel service',
+            'hotelfachmann',
+            'hotelfachfrau',
+            'hotelfachmann / hotelfachfrau',
+            'hotelfachkraft',
+            'servicekraft - gastronomie',
+            'gastgewerbe',
         ],
         'koch' => [
             'koch',
             'köchin',
+            'koch/köchin',
+            'koch/-in',
             'restaurantkueche',
+            'restaurantküche',
             'hotel_kantinenkueche',
+            'hotel / kantine',
+            'hotel kantine',
+            'kantinenküche',
+            'kantinenkueche',
             'systemkueche',
+            'systemküche',
+            'küche',
+            'kueche',
+            'fachkraft küche',
+            'fachkraft kueche',
+            'fachpraktiker küche',
+            'fachpraktiker kueche',
+            'küchenhilfe',
+            'kuechenhilfe',
+            'helfer/in - küche',
+            'helfer - küche',
         ],
         'elektriker' => [
             'elektriker',
@@ -107,9 +166,17 @@ final class IndustryTaxonomy
             'elektroinstallateur',
             'elektroinstallateurin',
             'elektrofachkraft',
+            'industrieelektriker',
+            'industrieelektrikerin',
             'gebaeudetechnik',
+            'gebäudetechnik',
+            'energie- und gebäudetechnik',
+            'energie- und gebaeudetechnik',
             'automatisierungstechnik',
+            'automatisierungs- und systemtechnik',
             'informationstechnik',
+            'informations- und telekommunikationstechnik',
+            'informations- und systemtechnik',
         ],
     ];
 
@@ -125,6 +192,58 @@ final class IndustryTaxonomy
             'pflegehelfer' => 1,
         ],
     ];
+
+    /**
+     * Known taxonomy family match_keys (the eight training paths).
+     *
+     * @return list<string>
+     */
+    public static function knownFamilyKeys(): array
+    {
+        return array_keys(self::FAMILIES);
+    }
+
+    /**
+     * Human Suchbegriffe for board intake search (excludes Schwerpunkt underscore-slugs).
+     *
+     * @return list<string>
+     */
+    public static function intakeSearchTerms(): array
+    {
+        $terms = [];
+
+        foreach (self::FAMILIES as $synonyms) {
+            foreach ($synonyms as $label) {
+                $label = trim($label);
+                if ($label === '' || str_contains($label, '_')) {
+                    continue;
+                }
+                $terms[] = $label;
+            }
+        }
+
+        return array_values(array_unique($terms));
+    }
+
+    /**
+     * True when title or category maps to one of the eight taxonomy training paths.
+     * Category uses exact family labels and free-text detection so board strings
+     * like "Koch/Köchin" or Schwerpunkt phrases match without an exact slug.
+     */
+    public static function isOnPathListing(?string $title, ?string $category): bool
+    {
+        $categoryNorm = PositionTitleMatch::normalizeLabel($category);
+        if ($categoryNorm !== null) {
+            if (self::knownFamilyKey($categoryNorm) !== null) {
+                return true;
+            }
+            if (self::detectFamilyInText($categoryNorm) !== null) {
+                return true;
+            }
+        }
+
+        return self::inferCategoryFromTitle($title) !== null;
+    }
 
     /**
      * Map a label to its family match_key, or return the normalized label when unknown.
@@ -174,7 +293,8 @@ final class IndustryTaxonomy
             $labels = array_values(array_unique([$matchKey, ...$synonyms]));
             foreach ($labels as $label) {
                 $label = mb_strtolower(trim($label));
-                if (mb_strlen($label) < 4) {
+                // Allow 3-char Beruf acronyms (MFA, ZFA); skip shorter noise.
+                if (mb_strlen($label) < 3) {
                     continue;
                 }
                 if (! str_contains($normalizedText, $label)) {
@@ -249,6 +369,36 @@ final class IndustryTaxonomy
         $rightDomain = self::ladderDomain($right);
 
         return $leftDomain !== null && $leftDomain === $rightDomain;
+    }
+
+    /**
+     * Family keys hard-rule industry would still accept: the given keys plus
+     * every family on the same ladder (pflegefachkraft also keeps pflegehelfer).
+     *
+     * @param  list<string>  $familyKeys
+     * @return list<string>
+     */
+    public static function compatibleFamilyKeys(array $familyKeys): array
+    {
+        $expanded = [];
+
+        foreach ($familyKeys as $familyKey) {
+            if (! is_string($familyKey) || $familyKey === '') {
+                continue;
+            }
+
+            $expanded[] = $familyKey;
+            $domain = self::ladderDomain($familyKey);
+            if ($domain === null) {
+                continue;
+            }
+
+            foreach (array_keys(self::LADDERS[$domain]) as $sibling) {
+                $expanded[] = $sibling;
+            }
+        }
+
+        return array_values(array_unique($expanded));
     }
 
     /**

@@ -38,7 +38,10 @@ class AusbildungDeIntakeAdapterTest extends TestCase
 
     public function test_adapter_is_instantiable_and_search_uses_fake_fixture(): void
     {
-        config(['joinera.sites.adapters.ausbildung_de.max_pages' => 1]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.ausbildung_de.max_pages' => 1,
+        ]);
 
         $fake = new FakeAusbildungDeHttpClient;
         $adapter = new AusbildungDeIntakeAdapter($fake);
@@ -104,7 +107,10 @@ class AusbildungDeIntakeAdapterTest extends TestCase
 
     public function test_parse_list_unions_unique_external_ids_across_pages(): void
     {
-        config(['joinera.sites.adapters.ausbildung_de.max_pages' => 5]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.ausbildung_de.max_pages' => 5,
+        ]);
 
         $fake = new FakeAusbildungDeHttpClient;
         $adapter = new AusbildungDeIntakeAdapter($fake);
@@ -125,7 +131,10 @@ class AusbildungDeIntakeAdapterTest extends TestCase
 
     public function test_search_stops_early_when_later_pages_add_no_new_ids(): void
     {
-        config(['joinera.sites.adapters.ausbildung_de.max_pages' => 5]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.ausbildung_de.max_pages' => 5,
+        ]);
 
         // Force page>=2 to replay page 1 so dedupe finds zero new ids.
         $fake = (new FakeAusbildungDeHttpClient)->withPathOverrides([
@@ -138,9 +147,12 @@ class AusbildungDeIntakeAdapterTest extends TestCase
 
         $search = $adapter->search();
 
-        $this->assertCount(2, $search['pages']);
-        $this->assertCount(2, $fake->requestedUrls);
+        $this->assertCount(1, $search['pages']);
+        $this->assertGreaterThanOrEqual(2, count($fake->requestedUrls));
         $this->assertCount(3, $adapter->parseList($search));
+        $this->assertTrue(
+            collect($fake->requestedUrls)->contains(fn (string $url): bool => str_contains($url, 'q=')),
+        );
     }
 
     /**
@@ -248,5 +260,51 @@ class AusbildungDeIntakeAdapterTest extends TestCase
             Listing::query()->where('source', 'ausbildung.de')->count(),
         );
         $this->assertNotNull(IntakeRun::query()->first()?->finished_at);
+    }
+
+    public function test_search_uses_deeper_max_pages_when_lookback_is_configured(): void
+    {
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.intake_lookback_days' => 60,
+            'joinera.sites.adapters.ausbildung_de.max_pages' => 20,
+        ]);
+
+        $fake = new FakeAusbildungDeHttpClient;
+        $adapter = new AusbildungDeIntakeAdapter($fake);
+
+        $search = $adapter->search();
+        $items = $adapter->parseList($search);
+
+        // Fixtures: page1 + page2 then empty. Deeper max_pages still reaches older page 2.
+        $this->assertCount(2, $search['pages']);
+        $this->assertCount(5, $items);
+        $this->assertContains('7b2c4f47-ca3e-491e-9f49-6d6f2e2f1c48', array_column($items, 'external_id'));
+        $this->assertTrue(
+            collect($fake->requestedUrls)->contains(
+                fn (string $url): bool => str_contains($url, 'page=2'),
+            ),
+        );
+    }
+
+    public function test_search_continues_later_keyword_pages_despite_cross_keyword_overlap(): void
+    {
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa', 'pflege'],
+            'joinera.sites.adapters.ausbildung_de.max_pages' => 5,
+        ]);
+
+        $fake = new FakeAusbildungDeHttpClient;
+        $adapter = new AusbildungDeIntakeAdapter($fake);
+
+        $search = $adapter->search();
+
+        $mfaPages = collect($search['pages'])->where('term', 'mfa')->count();
+        $pflegePages = collect($search['pages'])->where('term', 'pflege')->count();
+
+        // Same fixtures for every term; per-keyword seenIds still allow page 2 for pflege.
+        $this->assertSame(2, $mfaPages);
+        $this->assertSame(2, $pflegePages);
+        $this->assertCount(5, $adapter->parseList($search));
     }
 }

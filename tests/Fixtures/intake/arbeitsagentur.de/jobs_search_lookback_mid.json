@@ -1,0 +1,20 @@
+{
+  "joinera_fixture": "jobs_search_lookback_mid",
+  "stellenangebote": [
+    {
+      "hashId": "lookbackMidHash=",
+      "beruf": "Pflegefachkraft",
+      "refnr": "LOOKBACK-MID-002-S",
+      "arbeitgeber": "Lookback Mid GmbH",
+      "aktuelleVeroeffentlichungsdatum": "2026-10-20",
+      "arbeitsort": {
+        "plz": 80331,
+        "ort": "München",
+        "land": "Deutschland"
+      }
+    }
+  ],
+  "maxErgebnisse": "1",
+  "page": "2",
+  "size": "25"
+}

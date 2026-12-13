@@ -5,6 +5,8 @@ namespace App\Services\ArbeitsagenturDe;
 use App\Contracts\ArbeitsagenturDeHttpClient;
 use App\Contracts\SiteIntakeAdapter;
 use App\Support\ApplyUrlPreference;
+use App\Support\IntakeLookback;
+use App\Support\IntakeSearchUrlBuilder;
 use RuntimeException;
 
 /**
@@ -14,9 +16,13 @@ use RuntimeException;
  * - Jobbörse → kind=job; external_id = refnr / referenznummer
  * - Ausbildungssuche → kind=ausbildung; external_id = termin id
  *
- * Pagination: max_pages applies per channel (default 5). Jobs page starts at 1;
- * Ausbildungssuche API page starts at 0 (adapter page N → API page N-1).
- * Stops on empty page or zero new external_ids.
+ * Keyword crawl: IndustryTaxonomy Suchbegriffe via was={term}.
+ * Pagination: max_pages applies per channel per keyword (default 20).
+ * Jobs page starts at 1; Ausbildungssuche API page starts at 0.
+ * Stops a keyword/channel on empty page, zero new ids within that
+ * keyword+channel (page replay), or (jobs) when every dated list item is
+ * older than JOINERA_INTAKE_LOOKBACK_DAYS. Cross-keyword overlap must not
+ * abort deeper pages of later terms.
  */
 class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
 {
@@ -33,50 +39,68 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
      */
     public function search(): array
     {
-        $maxPages = max(1, (int) config('joinera.sites.adapters.arbeitsagentur_de.max_pages', 5));
-        $pages = [];
+        $maxPages = max(1, (int) config('joinera.sites.adapters.arbeitsagentur_de.max_pages', 20));
+        // Keep parsed rows only — storing every JSON body OOMs deep crawls.
+        $items = [];
+        $seenIds = [];
 
-        foreach ([self::CHANNEL_JOBS, self::CHANNEL_AUSBILDUNG] as $channel) {
-            $seenIds = [];
+        foreach (IntakeSearchUrlBuilder::terms() as $term) {
+            foreach ([self::CHANNEL_JOBS, self::CHANNEL_AUSBILDUNG] as $channel) {
+                $keywordSeenIds = [];
 
-            for ($page = 1; $page <= $maxPages; $page++) {
-                $url = $this->searchPageUrl($channel, $page);
-                $body = $this->http->get($url);
-                $pageItems = $this->parseChannelBody($body, $channel);
+                for ($page = 1; $page <= $maxPages; $page++) {
+                    $url = $this->searchPageUrl($channel, $page, $term);
+                    $body = $this->http->get($url);
+                    $pageItems = $this->parseChannelBody($body, $channel);
+                    unset($body);
 
-                if ($pageItems === []) {
-                    break;
-                }
-
-                $newCount = 0;
-
-                foreach ($pageItems as $item) {
-                    $id = (string) ($item['external_id'] ?? '');
-
-                    if ($id === '' || isset($seenIds[$id])) {
-                        continue;
+                    if ($pageItems === []) {
+                        break;
                     }
 
-                    $seenIds[$id] = true;
-                    $newCount++;
-                }
+                    $newCount = 0;
 
-                $pages[] = [
-                    'page' => $page,
-                    'channel' => $channel,
-                    'url' => $url,
-                    'body' => $body,
-                ];
+                    foreach ($pageItems as $item) {
+                        $id = (string) ($item['external_id'] ?? '');
 
-                if ($newCount === 0) {
-                    break;
+                        if ($id === '' || isset($keywordSeenIds[$id])) {
+                            continue;
+                        }
+
+                        $keywordSeenIds[$id] = true;
+                        $newCount++;
+                    }
+
+                    if ($newCount === 0) {
+                        break;
+                    }
+
+                    // Jobs list exposes publication dates — stop once the page is
+                    // entirely older than lookback (newest-first). Do not keep a
+                    // fully-stale page. Ausbildungssuche rows often omit dates.
+                    if (
+                        $channel === self::CHANNEL_JOBS
+                        && IntakeLookback::pageIsPastLookback(array_column($pageItems, 'list_posted_at'))
+                    ) {
+                        break;
+                    }
+
+                    foreach ($pageItems as $item) {
+                        $id = (string) ($item['external_id'] ?? '');
+
+                        if ($id === '' || isset($seenIds[$id])) {
+                            continue;
+                        }
+
+                        $seenIds[$id] = true;
+                        $items[] = $item;
+                    }
                 }
             }
         }
 
         return [
-            'pages' => $pages,
-            'body' => $pages[0]['body'] ?? '',
+            'items' => $items,
         ];
     }
 
@@ -86,6 +110,16 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
      */
     public function parseList(array $searchResult): array
     {
+        if (isset($searchResult['items']) && is_array($searchResult['items'])) {
+            /** @var list<array<string, mixed>> $items */
+            $items = array_values(array_filter(
+                $searchResult['items'],
+                static fn (mixed $row): bool => is_array($row),
+            ));
+
+            return $items;
+        }
+
         $items = [];
         $seenIds = [];
 
@@ -148,31 +182,23 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
         return $this->mapAusbildungDetail($json, $listItem, $externalId, $url);
     }
 
-    private function searchPageUrl(string $channel, int $page): string
+    private function searchPageUrl(string $channel, int $page, string $term): string
     {
         if ($channel === self::CHANNEL_JOBS) {
-            $base = rtrim((string) config(
+            $base = (string) config(
                 'joinera.sites.adapters.arbeitsagentur_de.jobs_base_url',
                 'https://rest.arbeitsagentur.de/jobboerse/jobsuche-service',
-            ), '/');
+            );
 
-            return $base.'/pc/v6/jobs?'.http_build_query([
-                'angebotsart' => 1,
-                'page' => $page,
-                'size' => 25,
-            ]);
+            return IntakeSearchUrlBuilder::arbeitsagenturJobsUrl($base, $term, $page);
         }
 
-        $base = rtrim((string) config(
+        $base = (string) config(
             'joinera.sites.adapters.arbeitsagentur_de.ausbildung_base_url',
             'https://rest.arbeitsagentur.de/infosysbub/absuche',
-        ), '/');
+        );
 
-        return $base.'/pc/v1/ausbildungsangebot?'.http_build_query([
-            'sty' => 0,
-            'page' => max(0, $page - 1),
-            'size' => 20,
-        ]);
+        return IntakeSearchUrlBuilder::arbeitsagenturAusbildungUrl($base, $term, $page);
     }
 
     private function detailApiUrl(string $kind, string $externalId): string
@@ -257,6 +283,9 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
                     ?? $this->nonEmptyString($row['arbeitgeber'] ?? null),
                 'city' => $this->jobsListCity($row),
                 'kind' => 'job',
+                'list_posted_at' => $this->nonEmptyString($row['datumErsteVeroeffentlichung'] ?? null)
+                    ?? $this->nonEmptyString($row['aktuelleVeroeffentlichungsdatum'] ?? null)
+                    ?? $this->nonEmptyString($row['ersteVeroeffentlichungsdatum'] ?? null),
             ];
         }
 
@@ -330,8 +359,8 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
 
         $applyUrl = ApplyUrlPreference::preferStrongCompanyApplyUrl(
             'arbeitsagentur.de',
-            $this->nonEmptyString($json['externeUrl'] ?? null),
-            $this->nonEmptyString($json['allianzpartnerUrl'] ?? null),
+            ApplyUrlPreference::unwrapEmbeddedHttpUrl($this->nonEmptyString($json['externeUrl'] ?? null)),
+            ApplyUrlPreference::unwrapEmbeddedHttpUrl($this->nonEmptyString($json['allianzpartnerUrl'] ?? null)),
         );
 
         $postedAt = $this->nonEmptyString($json['datumErsteVeroeffentlichung'] ?? null)
@@ -390,8 +419,10 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
 
         $applyUrl = ApplyUrlPreference::preferStrongCompanyApplyUrl(
             'arbeitsagentur.de',
-            $homepageUrl,
-            $this->firstExternalHttpUrlInText($this->nonEmptyString($angebot['inhalt'] ?? null)),
+            ApplyUrlPreference::unwrapEmbeddedHttpUrl($homepageUrl),
+            ApplyUrlPreference::unwrapEmbeddedHttpUrl(
+                $this->firstExternalHttpUrlInText($this->nonEmptyString($angebot['inhalt'] ?? null)),
+            ),
         );
 
         return [
@@ -642,7 +673,7 @@ class ArbeitsagenturDeIntakeAdapter implements SiteIntakeAdapter
         }
 
         foreach ($matches[0] as $candidate) {
-            $candidate = rtrim($candidate, '.,;');
+            $candidate = ApplyUrlPreference::unwrapEmbeddedHttpUrl(rtrim($candidate, '.,;')) ?? rtrim($candidate, '.,;');
 
             if (ApplyUrlPreference::isBoardHost('arbeitsagentur.de', $candidate)) {
                 continue;

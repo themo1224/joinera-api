@@ -9,6 +9,8 @@ use App\Jobs\RecordIntakeSiteRepeatedFailureAlert;
 use App\Models\IntakeRun;
 use App\Models\IntakeRunSite;
 use App\Models\Listing;
+use App\Support\IndustryTaxonomy;
+use App\Support\IntakeLookback;
 use Throwable;
 
 class RunSiteIntake
@@ -38,6 +40,8 @@ class RunSiteIntake
             foreach ($items as $item) {
                 try {
                     $detail = $adapter->parseDetail($item);
+                    $this->assertOnPathDetail($detail);
+                    $this->assertWithinLookback($detail);
                     $result = $this->upsertListing->handle($site, $detail);
                 } catch (ListingDroppedException $exception) {
                     // Re-see of expired/dead apply targets: clear apply_url so Mode B
@@ -45,6 +49,10 @@ class RunSiteIntake
                     $this->clearListingApplyUrlOnDrop($site, $item);
                     continue;
                 } catch (IntakeIdentityContextException) {
+                    continue;
+                } catch (Throwable) {
+                    // One dead/missing detail (e.g. BA 404 STELLENANGEBOT_NICHT_GEFUNDEN)
+                    // must not abort the rest of the board crawl.
                     continue;
                 }
 
@@ -65,6 +73,31 @@ class RunSiteIntake
             $this->maybeAlertRepeatedFailure($run, $site);
 
             return $result;
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $detail
+     */
+    private function assertOnPathDetail(array $detail): void
+    {
+        $title = is_string($detail['title'] ?? null) ? $detail['title'] : null;
+        $category = is_string($detail['category'] ?? null) ? $detail['category'] : null;
+
+        if (! IndustryTaxonomy::isOnPathListing($title, $category)) {
+            throw new ListingDroppedException('Listing is off-path.');
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $detail
+     */
+    private function assertWithinLookback(array $detail): void
+    {
+        $postedAt = $detail['posted_at'] ?? null;
+
+        if (! IntakeLookback::isWithinLookback($postedAt)) {
+            throw new ListingDroppedException('Listing posted_at is outside intake lookback window.');
         }
     }
 

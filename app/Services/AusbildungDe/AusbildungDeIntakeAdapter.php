@@ -5,6 +5,7 @@ namespace App\Services\AusbildungDe;
 use App\Contracts\AusbildungDeHttpClient;
 use App\Contracts\SiteIntakeAdapter;
 use App\Support\ApplyUrlPreference;
+use App\Support\IntakeSearchUrlBuilder;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -21,9 +22,13 @@ use RuntimeException;
  * Detail selectors: application/ld+json JobPosting; Schulabschluss fact box;
  * a[data-testid="application-button"] for apply_url.
  *
- * Pagination: provisional ?page=N (Fake honors it; live SSR may ignore and
- * return duplicates — search stops on empty page or zero new external_ids).
- * Hard cap: joinera.sites.adapters.ausbildung_de.max_pages (default 5).
+ * Keyword crawl: IndustryTaxonomy Suchbegriffe via ?q= on search_url base.
+ * Pagination: ?q=term&page=N. Hard cap: max_pages per keyword (default 20)
+ * so older still-open ads beyond the first few pages are ingested.
+ * Stops a keyword on empty page or zero new ids within that keyword (page
+ * replay). Cross-keyword overlap must not abort deeper pages of later terms.
+ * List cards omit reliable post dates — lookback is enforced at detail upsert
+ * via JOINERA_INTAKE_LOOKBACK_DAYS. Bare /suche/ is never the crawl target.
  */
 class AusbildungDeIntakeAdapter implements SiteIntakeAdapter
 {
@@ -38,47 +43,54 @@ class AusbildungDeIntakeAdapter implements SiteIntakeAdapter
      */
     public function search(): array
     {
-        $maxPages = max(1, (int) config('joinera.sites.adapters.ausbildung_de.max_pages', 5));
+        $maxPages = max(1, (int) config('joinera.sites.adapters.ausbildung_de.max_pages', 20));
+        $base = (string) config(
+            'joinera.sites.adapters.ausbildung_de.search_url',
+            'https://www.ausbildung.de/suche/',
+        );
+        // Keep parsed cards only — storing every page HTML OOMs deep crawls.
+        $items = [];
         $seenIds = [];
-        $pages = [];
 
-        for ($page = 1; $page <= $maxPages; $page++) {
-            $url = $this->searchPageUrl($page);
-            $body = $this->http->get($url);
-            $pageItems = $this->parseBodyItems($body);
+        foreach (IntakeSearchUrlBuilder::terms() as $term) {
+            $keywordSeenIds = [];
 
-            if ($pageItems === []) {
-                break;
-            }
+            for ($page = 1; $page <= $maxPages; $page++) {
+                $url = IntakeSearchUrlBuilder::ausbildungDeSearchUrl($base, $term, $page);
+                $body = $this->http->get($url);
+                $pageItems = $this->parseBodyItems($body);
+                unset($body);
 
-            $newCount = 0;
-
-            foreach ($pageItems as $item) {
-                $id = (string) ($item['external_id'] ?? '');
-
-                if ($id === '' || isset($seenIds[$id])) {
-                    continue;
+                if ($pageItems === []) {
+                    break;
                 }
 
-                $seenIds[$id] = true;
-                $newCount++;
-            }
+                $newCount = 0;
 
-            $pages[] = [
-                'page' => $page,
-                'url' => $url,
-                'body' => $body,
-            ];
+                foreach ($pageItems as $item) {
+                    $id = (string) ($item['external_id'] ?? '');
 
-            if ($newCount === 0) {
-                break;
+                    if ($id === '' || isset($keywordSeenIds[$id])) {
+                        continue;
+                    }
+
+                    $keywordSeenIds[$id] = true;
+                    $newCount++;
+
+                    if (! isset($seenIds[$id])) {
+                        $seenIds[$id] = true;
+                        $items[] = $item;
+                    }
+                }
+
+                if ($newCount === 0) {
+                    break;
+                }
             }
         }
 
         return [
-            'pages' => $pages,
-            // Backward-compatible alias for page 1 body.
-            'body' => $pages[0]['body'] ?? '',
+            'items' => $items,
         ];
     }
 
@@ -88,6 +100,16 @@ class AusbildungDeIntakeAdapter implements SiteIntakeAdapter
      */
     public function parseList(array $searchResult): array
     {
+        if (isset($searchResult['items']) && is_array($searchResult['items'])) {
+            /** @var list<array<string, mixed>> $items */
+            $items = array_values(array_filter(
+                $searchResult['items'],
+                static fn (mixed $row): bool => is_array($row),
+            ));
+
+            return $items;
+        }
+
         $bodies = [];
 
         if (isset($searchResult['pages']) && is_array($searchResult['pages'])) {
@@ -153,34 +175,6 @@ class AusbildungDeIntakeAdapter implements SiteIntakeAdapter
         }
 
         return $items;
-    }
-
-    private function searchPageUrl(int $page): string
-    {
-        $base = (string) config(
-            'joinera.sites.adapters.ausbildung_de.search_url',
-            'https://www.ausbildung.de/suche/',
-        );
-
-        if ($page <= 1) {
-            return $base;
-        }
-
-        $parts = parse_url($base);
-        $scheme = $parts['scheme'] ?? 'https';
-        $host = $parts['host'] ?? 'www.ausbildung.de';
-        $path = $parts['path'] ?? '/suche/';
-        $query = [];
-
-        if (isset($parts['query'])) {
-            parse_str($parts['query'], $query);
-        }
-
-        $query['page'] = $page;
-
-        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
-
-        return $scheme.'://'.$host.$port.$path.'?'.http_build_query($query);
     }
 
     /**
@@ -419,7 +413,12 @@ class AusbildungDeIntakeAdapter implements SiteIntakeAdapter
             }
         }
 
-        return ApplyUrlPreference::preferApplyUrl('ausbildung.de', ...$candidates);
+        $unwrapped = array_map(
+            static fn (string $candidate): ?string => ApplyUrlPreference::unwrapEmbeddedHttpUrl($candidate),
+            $candidates,
+        );
+
+        return ApplyUrlPreference::preferStrongCompanyApplyUrl('ausbildung.de', ...$unwrapped);
     }
 
     /**

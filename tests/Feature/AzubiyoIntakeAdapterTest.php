@@ -57,7 +57,10 @@ class AzubiyoIntakeAdapterTest extends TestCase
 
     public function test_adapter_is_instantiable_and_search_uses_fake_fixture(): void
     {
-        config(['joinera.sites.adapters.azubiyo.max_pages' => 1]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.azubiyo.max_pages' => 1,
+        ]);
 
         $fake = new FakeAzubiyoHttpClient;
         $adapter = new AzubiyoIntakeAdapter($fake);
@@ -110,7 +113,10 @@ class AzubiyoIntakeAdapterTest extends TestCase
 
     public function test_parse_list_unions_unique_external_ids_across_pages(): void
     {
-        config(['joinera.sites.adapters.azubiyo.max_pages' => 5]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.azubiyo.max_pages' => 5,
+        ]);
 
         $fake = new FakeAzubiyoHttpClient;
         $adapter = new AzubiyoIntakeAdapter($fake);
@@ -132,7 +138,10 @@ class AzubiyoIntakeAdapterTest extends TestCase
 
     public function test_search_stops_early_when_later_pages_add_no_new_ids(): void
     {
-        config(['joinera.sites.adapters.azubiyo.max_pages' => 5]);
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.adapters.azubiyo.max_pages' => 5,
+        ]);
 
         // Force /stellenmarkt/2+/ to replay page 1 so dedupe finds zero new ids.
         $fake = (new FakeAzubiyoHttpClient)->withPathOverrides([
@@ -145,9 +154,13 @@ class AzubiyoIntakeAdapterTest extends TestCase
 
         $search = $adapter->search();
 
-        $this->assertCount(2, $search['pages']);
-        $this->assertCount(2, $fake->requestedUrls);
+        // Page 2 adds no new ids → not kept in pages; still requested once per keyword stop.
+        $this->assertCount(1, $search['pages']);
+        $this->assertGreaterThanOrEqual(2, count($fake->requestedUrls));
         $this->assertCount(2, $adapter->parseList($search));
+        $this->assertTrue(
+            collect($fake->requestedUrls)->contains(fn (string $url): bool => str_contains($url, 'q=')),
+        );
     }
 
     /**
@@ -656,5 +669,30 @@ class AzubiyoIntakeAdapterTest extends TestCase
         $this->assertGreaterThan(0, Listing::query()->where('source', 'ausbildung.de')->count());
         $this->assertSame(0, Listing::query()->where('source', 'azubiyo')->count());
         $this->assertGreaterThan(0, Listing::query()->where('source', 'fixture_c')->count());
+    }
+
+    public function test_search_uses_deeper_max_pages_when_lookback_is_configured(): void
+    {
+        config([
+            'joinera.sites.intake_search_terms' => ['mfa'],
+            'joinera.sites.intake_lookback_days' => 60,
+            'joinera.sites.adapters.azubiyo.max_pages' => 20,
+        ]);
+
+        $fake = new FakeAzubiyoHttpClient;
+        $adapter = new AzubiyoIntakeAdapter($fake);
+
+        $search = $adapter->search();
+        $items = $adapter->parseList($search);
+
+        // Fixtures: page1 + page2 then empty. Deeper max_pages still reaches older page 2.
+        $this->assertCount(2, $search['pages']);
+        $this->assertCount(4, $items);
+        $this->assertContains('eacaa2g6', array_column($items, 'external_id'));
+        $this->assertTrue(
+            collect($fake->requestedUrls)->contains(
+                fn (string $url): bool => str_contains($url, '/stellenmarkt/2'),
+            ),
+        );
     }
 }

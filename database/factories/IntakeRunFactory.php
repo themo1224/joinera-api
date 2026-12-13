@@ -20,6 +20,9 @@ class IntakeRunFactory extends Factory
         return [
             'started_at' => now()->subHours(2),
             'finished_at' => null,
+            'trigger' => 'system',
+            'lookback_days' => null,
+            'expected_sites' => null,
         ];
     }
 

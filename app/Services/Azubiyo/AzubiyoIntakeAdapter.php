@@ -7,6 +7,7 @@ use App\Contracts\SiteIntakeAdapter;
 use App\Exceptions\ListingDroppedException;
 use App\Services\ProbeCompanyApplyUrl;
 use App\Support\ApplyUrlPreference;
+use App\Support\IntakeSearchUrlBuilder;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
@@ -28,9 +29,14 @@ use RuntimeException;
  * external_id = trailing token after last `_` on
  * /stellenanzeigen/{slug}_{id}/ (never JobPosting identifier / Ausbildung.de UUID).
  *
- * Pagination: /stellenmarkt/{n}/ (page 1 = bare search_url). Hard cap:
- * joinera.sites.adapters.azubiyo.max_pages (default 5). Stops on empty page
- * or zero new external_ids.
+ * Keyword crawl: IndustryTaxonomy Suchbegriffe via ?q= on search_url base.
+ * Pagination: /stellenmarkt/{n}/?q=term (page 1 = /stellenmarkt/?q=term).
+ * Hard cap: max_pages per keyword (default 20) so older still-open ads beyond
+ * the first few pages are ingested. Stops a keyword on empty page or zero new
+ * ids within that keyword (page replay). Cross-keyword overlap must not abort
+ * deeper pages of later terms. Bare stellenmarkt/ is never the crawl target.
+ * List teasers show start dates (not post dates) — lookback is enforced at
+ * detail upsert via JOINERA_INTAKE_LOOKBACK_DAYS.
  */
 class AzubiyoIntakeAdapter implements SiteIntakeAdapter
 {
@@ -50,61 +56,55 @@ class AzubiyoIntakeAdapter implements SiteIntakeAdapter
      */
     public function search(): array
     {
-        $maxPages = max(1, (int) config('joinera.sites.adapters.azubiyo.max_pages', 5));
-        $seenIds = [];
-        $pages = [];
-
-        for ($page = 1; $page <= $maxPages; $page++) {
-            $url = $this->searchPageUrl($page);
-            $body = $this->http->get($url);
-            $pageItems = $this->parseBodyItems($body);
-
-            if ($pageItems === []) {
-                break;
-            }
-
-            $newCount = 0;
-
-            foreach ($pageItems as $item) {
-                $id = (string) ($item['external_id'] ?? '');
-
-                if ($id === '' || isset($seenIds[$id])) {
-                    continue;
-                }
-
-                $seenIds[$id] = true;
-                $newCount++;
-            }
-
-            $pages[] = [
-                'page' => $page,
-                'url' => $url,
-                'body' => $body,
-            ];
-
-            if ($newCount === 0) {
-                break;
-            }
-        }
-
-        return [
-            'pages' => $pages,
-            'body' => $pages[0]['body'] ?? '',
-        ];
-    }
-
-    private function searchPageUrl(int $page): string
-    {
+        $maxPages = max(1, (int) config('joinera.sites.adapters.azubiyo.max_pages', 20));
         $base = (string) config(
             'joinera.sites.adapters.azubiyo.search_url',
             'https://www.azubiyo.de/stellenmarkt/',
         );
+        // Keep parsed cards only — storing every page HTML OOMs deep crawls.
+        $items = [];
+        $seenIds = [];
 
-        if ($page <= 1) {
-            return $base;
+        foreach (IntakeSearchUrlBuilder::terms() as $term) {
+            $keywordSeenIds = [];
+
+            for ($page = 1; $page <= $maxPages; $page++) {
+                $url = IntakeSearchUrlBuilder::azubiyoSearchUrl($base, $term, $page);
+                $body = $this->http->get($url);
+                $pageItems = $this->parseBodyItems($body);
+                unset($body);
+
+                if ($pageItems === []) {
+                    break;
+                }
+
+                $newCount = 0;
+
+                foreach ($pageItems as $item) {
+                    $id = (string) ($item['external_id'] ?? '');
+
+                    if ($id === '' || isset($keywordSeenIds[$id])) {
+                        continue;
+                    }
+
+                    $keywordSeenIds[$id] = true;
+                    $newCount++;
+
+                    if (! isset($seenIds[$id])) {
+                        $seenIds[$id] = true;
+                        $items[] = $item;
+                    }
+                }
+
+                if ($newCount === 0) {
+                    break;
+                }
+            }
         }
 
-        return rtrim($base, '/').'/'.$page.'/';
+        return [
+            'items' => $items,
+        ];
     }
 
     /**
@@ -113,6 +113,16 @@ class AzubiyoIntakeAdapter implements SiteIntakeAdapter
      */
     public function parseList(array $searchResult): array
     {
+        if (isset($searchResult['items']) && is_array($searchResult['items'])) {
+            /** @var list<array<string, mixed>> $items */
+            $items = array_values(array_filter(
+                $searchResult['items'],
+                static fn (mixed $row): bool => is_array($row),
+            ));
+
+            return $items;
+        }
+
         $bodies = [];
 
         if (isset($searchResult['pages']) && is_array($searchResult['pages'])) {

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Contracts\SiteIntakeAdapter;
 use App\Enums\ListingKind;
 use App\Events\ListingCreated;
 use App\Jobs\RecordIntakeSiteRepeatedFailureAlert;
@@ -14,6 +15,7 @@ use App\Services\FixtureSiteIntakeAdapter;
 use App\Services\SiteIntakeAdapterRegistry;
 use App\Services\ThrowingSiteIntakeAdapter;
 use App\Services\UpsertListing;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Queue;
@@ -39,7 +41,7 @@ class IntakeTest extends TestCase
         $job = Listing::query()->where('external_id', 'job-1')->first();
         $this->assertNotNull($job);
         $this->assertSame('https://example.test/jobs/1/apply', $job->apply_url);
-        $this->assertSame('Build software in Berlin.', $job->description);
+        $this->assertSame('Ausbildung MFA in Berlin.', $job->description);
         $this->assertSame('B1 German', $job->language_requirement);
         $this->assertSame('Bachelor', $job->education_requirement);
         $this->assertSame('DE', $job->country);
@@ -392,6 +394,118 @@ class IntakeTest extends TestCase
         $this->assertSame(1, $response->json('imported'));
         $this->assertSame('intake_identity_context', $response->json('errors.0.code'));
         $this->assertSame(1, Listing::query()->count());
+    }
+
+    public function test_intake_drops_listings_outside_lookback_window(): void
+    {
+        Event::fake([ListingCreated::class]);
+        Carbon::setTestNow('2026-12-09 12:00:00');
+
+        config([
+            'joinera.sites.v1' => ['lookback_fixture'],
+            'joinera.sites.intake_lookback_days' => 30,
+        ]);
+
+        $adapter = new class implements SiteIntakeAdapter
+        {
+            public function search(): array
+            {
+                return ['body' => 'lookback'];
+            }
+
+            public function parseList(array $searchResult): array
+            {
+                return [
+                    ['external_id' => 'old-1', 'url' => 'https://example.test/old-1'],
+                    ['external_id' => 'new-1', 'url' => 'https://example.test/new-1'],
+                ];
+            }
+
+            public function parseDetail(array $listItem): array
+            {
+                $id = (string) ($listItem['external_id'] ?? '');
+
+                return [
+                    'external_id' => $id,
+                    'kind' => 'ausbildung',
+                    'category' => 'mfa',
+                    'title' => 'Ausbildung MFA',
+                    'company' => 'Lookback GmbH',
+                    'city' => 'Berlin',
+                    'url' => (string) ($listItem['url'] ?? ''),
+                    'apply_url' => 'https://karriere.lookback.example.test/apply/'.$id,
+                    'country' => 'DE',
+                    'posted_at' => $id === 'old-1' ? '2026-10-01' : '2026-12-01',
+                ];
+            }
+        };
+
+        $this->app->make(SiteIntakeAdapterRegistry::class)
+            ->register('lookback_fixture', $adapter);
+
+        $this->artisan('intake:run')->assertSuccessful();
+
+        $this->assertSame(0, Listing::query()->where('external_id', 'old-1')->count());
+        $this->assertSame(1, Listing::query()->where('external_id', 'new-1')->count());
+
+        Carbon::setTestNow();
+    }
+
+    public function test_intake_continues_after_per_listing_detail_failure(): void
+    {
+        Event::fake([ListingCreated::class]);
+
+        config(['joinera.sites.v1' => ['detail_fail_fixture']]);
+
+        $adapter = new class implements SiteIntakeAdapter
+        {
+            public function search(): array
+            {
+                return ['body' => 'detail-fail'];
+            }
+
+            public function parseList(array $searchResult): array
+            {
+                return [
+                    ['external_id' => 'boom-1', 'url' => 'https://example.test/boom-1'],
+                    ['external_id' => 'ok-1', 'url' => 'https://example.test/ok-1'],
+                ];
+            }
+
+            public function parseDetail(array $listItem): array
+            {
+                $id = (string) ($listItem['external_id'] ?? '');
+
+                if ($id === 'boom-1') {
+                    throw new \RuntimeException('HTTP request returned status code 404');
+                }
+
+                return [
+                    'external_id' => $id,
+                    'kind' => 'ausbildung',
+                    'category' => 'mfa',
+                    'title' => 'Ausbildung MFA',
+                    'company' => 'Ok GmbH',
+                    'city' => 'Berlin',
+                    'url' => (string) ($listItem['url'] ?? ''),
+                    'apply_url' => 'https://karriere.ok.example.test/apply/'.$id,
+                    'country' => 'DE',
+                    'posted_at' => '2026-12-01',
+                ];
+            }
+        };
+
+        $this->app->make(SiteIntakeAdapterRegistry::class)
+            ->register('detail_fail_fixture', $adapter);
+
+        $this->artisan('intake:run')->assertSuccessful();
+
+        $site = \App\Models\IntakeRunSite::query()->where('site', 'detail_fail_fixture')->first();
+        $this->assertNotNull($site);
+        $this->assertSame(\App\Enums\IntakeRunSiteStatus::Ok, $site->status);
+        $this->assertSame(1, $site->listings_created);
+        $this->assertSame(1, Listing::query()->where('external_id', 'ok-1')->count());
+        $this->assertSame(0, Listing::query()->where('external_id', 'boom-1')->count());
     }
 
     private function registerFixtureSite(string $site): void

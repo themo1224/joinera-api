@@ -27,6 +27,49 @@ class ListingLocation
     }
 
     /**
+     * Leading German PLZ from listing city strings like "10115 Berlin" or "80331".
+     */
+    public function extractPlz(?string $city): ?string
+    {
+        if ($city === null) {
+            return null;
+        }
+
+        $trimmed = trim($city);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (preg_match('/^(\d{5})\b/u', $trimmed, $matches) !== 1) {
+            return null;
+        }
+
+        return $matches[1];
+    }
+
+    /**
+     * Infer Bundesland code from listing city PLZ. Null when unknown.
+     */
+    public function provinceCode(?string $city): ?string
+    {
+        return GermanBundesland::codeFromPlz($this->extractPlz($city));
+    }
+
+    /**
+     * Empty preferred provinces mean all provinces allowed.
+     * Unknown listing province means allowed (do not hard-skip).
+     *
+     * @param  list<string>  $preferredProvinces
+     */
+    public function provinceAllowed(array $preferredProvinces, ?string $listingCity): bool
+    {
+        return GermanBundesland::isAllowed(
+            $preferredProvinces,
+            $this->provinceCode($listingCity),
+        );
+    }
+
+    /**
      * @return bool|null true when cities match, false when mismatch, null when inconclusive
      */
     public function citiesMatch(?string $profileCity, ?string $listingCity): ?bool

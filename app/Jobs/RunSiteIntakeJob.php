@@ -13,9 +13,10 @@ class RunSiteIntakeJob implements ShouldQueue
     use Queueable;
 
     /**
-     * Intake can fetch many listing detail pages; keep above DB retry_after floor.
+     * Deeper lookback crawls (many keywords × pages × details) need a long timeout.
+     * Keep above DB queue retry_after floor.
      */
-    public int $timeout = 540;
+    public int $timeout = 3600;
 
     public function __construct(
         public readonly int $intakeRunId,
@@ -29,6 +30,10 @@ class RunSiteIntakeJob implements ShouldQueue
 
         if ($run === null) {
             return;
+        }
+
+        if ($run->lookback_days !== null && $run->lookback_days > 0) {
+            config(['joinera.sites.intake_lookback_days' => (int) $run->lookback_days]);
         }
 
         $runSiteIntake->handle($run, $this->site);

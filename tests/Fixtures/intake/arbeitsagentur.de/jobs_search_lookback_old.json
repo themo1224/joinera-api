@@ -1,0 +1,20 @@
+{
+  "joinera_fixture": "jobs_search_lookback_old",
+  "stellenangebote": [
+    {
+      "hashId": "lookbackOldHash=",
+      "beruf": "Koch/Köchin",
+      "refnr": "LOOKBACK-OLD-003-S",
+      "arbeitgeber": "Lookback Old GmbH",
+      "aktuelleVeroeffentlichungsdatum": "2026-08-01",
+      "arbeitsort": {
+        "plz": 20095,
+        "ort": "Hamburg",
+        "land": "Deutschland"
+      }
+    }
+  ],
+  "maxErgebnisse": "1",
+  "page": "3",
+  "size": "25"
+}

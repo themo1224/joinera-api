@@ -13,6 +13,7 @@ use App\Models\DocArtifact;
 use App\Models\IntakeRunSite;
 use App\Models\MailboxIdentity;
 use App\Models\SiteIdentity;
+use App\Support\ModeBAgentFunnelKpi;
 use App\Support\ModeBThankYouKpi;
 use Illuminate\Support\Facades\DB;
 
@@ -22,7 +23,7 @@ class BuildOpsReport
      * @return array{
      *     generatedAt: string,
      *     intake: list<array{siteId: string, lastRunAt: string, newListingCount: int, errorCount: int}>,
-     *     queue: array{queued: int, applying: int, submitted: int, hardFailAttempts: int, retryableAttempts: int},
+     *     queue: array{queued: int, preparingDocs: int, applying: int, paused: int, submitted: int, hardFailAttempts: int, retryableAttempts: int},
      *     blocks: array{
      *         openPauseCount: int,
      *         openBlockEventCount: int,
@@ -137,7 +138,7 @@ class BuildOpsReport
     }
 
     /**
-     * @return array{queued: int, preparingDocs: int, applying: int, submitted: int, hardFailAttempts: int, retryableAttempts: int}
+     * @return array{queued: int, preparingDocs: int, applying: int, paused: int, submitted: int, hardFailAttempts: int, retryableAttempts: int}
      */
     private function queue(): array
     {
@@ -163,6 +164,7 @@ class BuildOpsReport
             'queued' => (int) ($statusCounts[ApplicationStatus::Queued->value] ?? 0),
             'preparingDocs' => (int) ($statusCounts[ApplicationStatus::PreparingDocs->value] ?? 0),
             'applying' => (int) ($statusCounts[ApplicationStatus::Applying->value] ?? 0),
+            'paused' => (int) ($statusCounts[ApplicationStatus::Paused->value] ?? 0),
             'submitted' => (int) ($statusCounts[ApplicationStatus::Submitted->value] ?? 0),
             'hardFailAttempts' => (int) ($attemptCounts[ApplyAttemptKind::HardFail->value] ?? 0),
             'retryableAttempts' => (int) ($attemptCounts[ApplyAttemptKind::Retryable->value] ?? 0),
@@ -310,6 +312,9 @@ class BuildOpsReport
             'staffHelpRate' => $challenge > 0 ? round(min(1, $openBlocks / $challenge), 4) : ($openBlocks > 0 ? 1.0 : null),
             'liveThankYou' => $liveThankYouKpi->snapshot(7),
             'liveThankYou14d' => $liveThankYouKpi->snapshot(14),
+            // Phase 6 — agent funnel + AI cost from form_plan stamps.
+            'agentFunnel' => (new ModeBAgentFunnelKpi($liveThankYouKpi))->snapshot(7),
+            'agentFunnel14d' => (new ModeBAgentFunnelKpi($liveThankYouKpi))->snapshot(14),
         ];
     }
 

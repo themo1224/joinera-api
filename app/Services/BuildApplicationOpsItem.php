@@ -38,12 +38,13 @@ class BuildApplicationOpsItem
      *     cvCacheHit: bool|null,
      *     sendCount: int,
      *     companyApplyUrl: string|null,
+     *     currentApplyUrl: string|null,
      *     blockPaused: bool,
      *     lastAttemptKind: string|null,
      *     manuallyCompletedAt: string|null,
      *     manuallyCompletedById: int|null,
      *     updatedAt: string|null,
-     *     attempts: list<array{kind: string|null, stopReason: string|null, failureCode: string|null, failureLabel: string|null, createdAt: string|null}>
+     *     attempts: list<array{kind: string|null, stopReason: string|null, failureCode: string|null, failureLabel: string|null, createdAt: string|null, stopScene: string|null, lastCtaLabel: string|null, agentHost: string|null, applyHandoffUrl: string|null, funnelDropStage: string|null, funnelReached: list<string>, openTargets: list<array{url: string, kind: string}>, aiBudgetUsed: int|null, aiBudgetMax: int|null}>
      * }
      */
     public function handle(Application $application): array
@@ -58,6 +59,9 @@ class BuildApplicationOpsItem
         $companyApplyUrl = $listing?->apply_url ?: $listing?->url;
         $attempts = $this->attemptsPayload($application->applyAttempts);
         $lastAttemptKind = $attempts[0]['kind'] ?? null;
+        $currentApplyUrl = self::nullableTrim($attempts[0]['applyHandoffUrl'] ?? null)
+            ?? self::agentHostToUrl($attempts[0]['agentHost'] ?? null)
+            ?? (is_string($companyApplyUrl) && $companyApplyUrl !== '' ? $companyApplyUrl : null);
 
         $blockPaused = BlockEvent::query()
             ->where('application_id', $application->id)
@@ -111,6 +115,8 @@ class BuildApplicationOpsItem
             'companyApplyUrl' => is_string($companyApplyUrl) && $companyApplyUrl !== ''
                 ? $companyApplyUrl
                 : null,
+            // Phase 6 — prefer ATS handoff / live host over marketing listing URL.
+            'currentApplyUrl' => $currentApplyUrl,
             'blockPaused' => $blockPaused,
             'lastAttemptKind' => $lastAttemptKind,
             'manuallyCompletedAt' => $application->manually_completed_at?->toISOString(),
@@ -125,7 +131,20 @@ class BuildApplicationOpsItem
      * Milestone 2 — structured Need labels + profile deep-link when latest stop is missing_info.
      *
      * @param  array{kind: string|null, stopReason: string|null, failureCode: string|null, failureLabel: string|null, createdAt: string|null}|null  $latestAttemptRow
-     * @return array{labels: list<string>, profileTargets: list<string>, profileHref: string}|null
+     * @return array{
+     *   labels: list<string>,
+     *   profileTargets: list<string>,
+     *   unmappedLabels: list<string>,
+     *   profileHref: string,
+     *   fields: list<array{
+     *     field_id: string|null,
+     *     label: string,
+     *     type: string,
+     *     options: list<string>,
+     *     accept: string|null,
+     *     reason: string|null
+     *   }>
+     * }|null
      */
     private function missingInfoPayload(int $applicantId, ?array $latestAttemptRow, ?ApplyAttempt $latestAttemptModel): ?array
     {
@@ -142,16 +161,127 @@ class BuildApplicationOpsItem
         }
 
         $formPlan = is_array($latestAttemptModel?->form_plan) ? $latestAttemptModel->form_plan : null;
+        $unmapped = MissingInfoProfileTargets::unmappedLabels($labels);
         $targets = MissingInfoProfileTargets::targetsFor($labels, $formPlan);
-        if ($targets === []) {
+        // Pure unmapped stops keep an empty target list; profileHref still highlights About.
+        if ($targets === [] && $unmapped === []) {
             $targets = ['about'];
         }
 
         return [
             'labels' => $labels,
             'profileTargets' => $targets,
+            'unmappedLabels' => $unmapped,
             'profileHref' => MissingInfoProfileTargets::profileHref($applicantId, $labels, $targets),
+            'fields' => $this->missingInfoFields($labels, $formPlan),
         ];
+    }
+
+    /**
+     * Typed controls for Staff UI (checkbox/select/file/text) from form_plan.missing + fields.
+     *
+     * @param  list<string>  $labels
+     * @param  array<string, mixed>|null  $formPlan
+     * @return list<array{
+     *   field_id: string|null,
+     *   label: string,
+     *   type: string,
+     *   options: list<string>,
+     *   accept: string|null,
+     *   reason: string|null
+     * }>
+     */
+    private function missingInfoFields(array $labels, ?array $formPlan): array
+    {
+        $planMissing = is_array($formPlan['missing'] ?? null) ? $formPlan['missing'] : [];
+        $planFields = is_array($formPlan['fields'] ?? null) ? $formPlan['fields'] : [];
+        $fieldById = [];
+        $fieldByLabel = [];
+        foreach ($planFields as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $id = isset($row['id']) && is_string($row['id']) ? $row['id'] : null;
+            $label = isset($row['label']) && is_string($row['label']) ? trim($row['label']) : '';
+            if ($id !== null) {
+                $fieldById[$id] = $row;
+            }
+            if ($label !== '') {
+                $fieldByLabel[mb_strtolower($label)] = $row;
+            }
+        }
+
+        $byLabelFromMissing = [];
+        foreach ($planMissing as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $label = isset($row['label']) && is_string($row['label']) ? trim($row['label']) : '';
+            if ($label === '') {
+                continue;
+            }
+            $byLabelFromMissing[mb_strtolower($label)] = $row;
+        }
+
+        $out = [];
+        $seen = [];
+        foreach ($labels as $label) {
+            $key = mb_strtolower(trim($label));
+            if ($key === '' || isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $missingRow = $byLabelFromMissing[$key] ?? null;
+            $fieldId = is_array($missingRow) && isset($missingRow['field_id']) && is_string($missingRow['field_id'])
+                ? $missingRow['field_id']
+                : null;
+            $field = ($fieldId !== null ? ($fieldById[$fieldId] ?? null) : null)
+                ?? ($fieldByLabel[$key] ?? null);
+
+            $type = 'text';
+            if (is_array($missingRow) && isset($missingRow['type']) && is_string($missingRow['type']) && $missingRow['type'] !== '') {
+                $type = $missingRow['type'];
+            } elseif (is_array($field) && isset($field['type']) && is_string($field['type']) && $field['type'] !== '') {
+                $type = $field['type'];
+            }
+
+            $options = [];
+            if (is_array($missingRow) && isset($missingRow['options']) && is_array($missingRow['options'])) {
+                foreach ($missingRow['options'] as $opt) {
+                    if (is_string($opt) && $opt !== '') {
+                        $options[] = $opt;
+                    }
+                }
+            } elseif (is_array($field) && isset($field['options']) && is_array($field['options'])) {
+                foreach ($field['options'] as $opt) {
+                    if (is_string($opt) && $opt !== '') {
+                        $options[] = $opt;
+                    }
+                }
+            }
+
+            $accept = null;
+            if (is_array($missingRow) && isset($missingRow['accept']) && is_string($missingRow['accept'])) {
+                $accept = $missingRow['accept'];
+            } elseif (is_array($field) && isset($field['accept']) && is_string($field['accept'])) {
+                $accept = $field['accept'];
+            }
+
+            $reason = is_array($missingRow) && isset($missingRow['reason']) && is_string($missingRow['reason'])
+                ? $missingRow['reason']
+                : null;
+
+            $out[] = [
+                'field_id' => $fieldId,
+                'label' => $label,
+                'type' => $type,
+                'options' => array_values(array_slice($options, 0, 40)),
+                'accept' => $accept,
+                'reason' => $reason,
+            ];
+        }
+
+        return $out;
     }
 
     /**
@@ -184,7 +314,22 @@ class BuildApplicationOpsItem
 
     /**
      * @param  Collection<int, ApplyAttempt>  $attempts
-     * @return list<array{kind: string|null, stopReason: string|null, failureCode: string|null, failureLabel: string|null, createdAt: string|null}>
+     * @return list<array{
+     *     kind: string|null,
+     *     stopReason: string|null,
+     *     failureCode: string|null,
+     *     failureLabel: string|null,
+     *     createdAt: string|null,
+     *     stopScene: string|null,
+     *     lastCtaLabel: string|null,
+     *     agentHost: string|null,
+     *     applyHandoffUrl: string|null,
+     *     funnelDropStage: string|null,
+     *     funnelReached: list<string>,
+     *     openTargets: list<array{url: string, kind: string}>,
+     *     aiBudgetUsed: int|null,
+     *     aiBudgetMax: int|null
+     * }>
      */
     private function attemptsPayload(Collection $attempts): array
     {
@@ -194,6 +339,9 @@ class BuildApplicationOpsItem
             ->values()
             ->map(static function (ApplyAttempt $attempt): array {
                 $mapped = ModeBFailureCatalog::resolve($attempt->stop_reason, $attempt->kind);
+                $plan = is_array($attempt->form_plan) ? $attempt->form_plan : [];
+                $funnel = is_array($plan['funnel'] ?? null) ? $plan['funnel'] : [];
+                $aiTotal = is_array($plan['ai_total'] ?? null) ? $plan['ai_total'] : [];
 
                 return [
                     'kind' => $attempt->kind?->value,
@@ -206,6 +354,17 @@ class BuildApplicationOpsItem
                         ? $mapped['labelEn']
                         : ($attempt->kind !== null ? $mapped['labelEn'] : null),
                     'createdAt' => $attempt->created_at?->toISOString(),
+                    // Phase 0 — scene taxonomy for Staff (no full form_plan dump).
+                    'stopScene' => self::nullableTrim($plan['stop_scene'] ?? $plan['scene'] ?? null),
+                    'lastCtaLabel' => self::nullableTrim($plan['last_cta'] ?? null),
+                    'agentHost' => self::nullableTrim($plan['agent_host'] ?? null),
+                    'applyHandoffUrl' => self::nullableTrim($plan['apply_handoff_url'] ?? null),
+                    // Phase 6 — funnel + targets + AI budget (slim projection).
+                    'funnelDropStage' => self::nullableTrim($funnel['drop_stage'] ?? null),
+                    'funnelReached' => self::stringList($funnel['reached'] ?? null),
+                    'openTargets' => self::openTargetsPayload($plan['open_targets'] ?? null),
+                    'aiBudgetUsed' => self::nullableInt($aiTotal['budget_used'] ?? null),
+                    'aiBudgetMax' => self::nullableInt($aiTotal['budget_max'] ?? null),
                 ];
             })
             ->all();
@@ -220,5 +379,84 @@ class BuildApplicationOpsItem
         $trimmed = trim($value);
 
         return $trimmed !== '' ? $trimmed : null;
+    }
+
+    private static function nullableInt(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (is_float($value) && is_finite($value)) {
+            return (int) $value;
+        }
+        if (is_string($value) && is_numeric($value)) {
+            return (int) $value;
+        }
+
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function stringList(mixed $value): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($value as $item) {
+            if (! is_string($item)) {
+                continue;
+            }
+            $trimmed = trim($item);
+            if ($trimmed !== '') {
+                $out[] = $trimmed;
+            }
+        }
+
+        return array_values($out);
+    }
+
+    /**
+     * @return list<array{url: string, kind: string}>
+     */
+    private static function openTargetsPayload(mixed $value): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($value as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $url = self::nullableTrim($row['url'] ?? null);
+            if ($url === null) {
+                continue;
+            }
+            $kind = self::nullableTrim($row['kind'] ?? null) ?? 'page';
+            $out[] = ['url' => $url, 'kind' => $kind];
+            if (count($out) >= 6) {
+                break;
+            }
+        }
+
+        return $out;
+    }
+
+    private static function agentHostToUrl(?string $host): ?string
+    {
+        $trimmed = self::nullableTrim($host);
+        if ($trimmed === null) {
+            return null;
+        }
+        if (str_contains($trimmed, '://')) {
+            return $trimmed;
+        }
+
+        return 'https://'.$trimmed;
     }
 }

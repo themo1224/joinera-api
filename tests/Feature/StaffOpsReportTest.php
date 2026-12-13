@@ -123,6 +123,7 @@ class StaffOpsReportTest extends TestCase
             ->assertJsonPath('queue.queued', 1)
             ->assertJsonPath('queue.preparingDocs', 1)
             ->assertJsonPath('queue.applying', 2)
+            ->assertJsonPath('queue.paused', 0)
             ->assertJsonPath('queue.submitted', 1)
             ->assertJsonPath('queue.hardFailAttempts', 1)
             ->assertJsonPath('queue.retryableAttempts', 1)
@@ -144,7 +145,7 @@ class StaffOpsReportTest extends TestCase
             ->assertJsonStructure([
                 'generatedAt',
                 'intake' => [['siteId', 'lastRunAt', 'newListingCount', 'errorCount']],
-                'queue' => ['queued', 'preparingDocs', 'applying', 'submitted', 'hardFailAttempts', 'retryableAttempts'],
+                'queue' => ['queued', 'preparingDocs', 'applying', 'paused', 'submitted', 'hardFailAttempts', 'retryableAttempts'],
                 'blocks' => ['openPauseCount', 'openBlockEventCount', 'staffHelpCount', 'pausesBySite', 'pausedApplicantIds', 'challengesByKind'],
                 'applyOutcomes' => [
                     'successAttempts',
@@ -163,6 +164,13 @@ class StaffOpsReportTest extends TestCase
                         'topStopReasons',
                         'byAts',
                         'softgardenSlice' => [
+                            'eligibleAttempts',
+                            'thankYouSuccesses',
+                            'eligibleThankYouRate',
+                            'topStopReasons',
+                            'meetsStretchTarget',
+                        ],
+                        'successfactorsSlice' => [
                             'eligibleAttempts',
                             'thankYouSuccesses',
                             'eligibleThankYouRate',
@@ -196,8 +204,25 @@ class StaffOpsReportTest extends TestCase
                         'topStopReasons',
                         'byAts',
                         'softgardenSlice',
+                        'successfactorsSlice',
                         'plan43Signals',
                         'staffResidual',
+                    ],
+                    'agentFunnel' => [
+                        'windowDays',
+                        'eligibleAttempts',
+                        'reached',
+                        'dropOff',
+                        'afterEntryCta',
+                        'aiCost',
+                    ],
+                    'agentFunnel14d' => [
+                        'windowDays',
+                        'eligibleAttempts',
+                        'reached',
+                        'dropOff',
+                        'afterEntryCta',
+                        'aiCost',
                     ],
                 ],
                 'funnel' => [['status', 'count']],

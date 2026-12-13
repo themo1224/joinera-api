@@ -6,6 +6,10 @@ use App\Models\Listing;
 
 class BuildListingOpsItem
 {
+    public function __construct(
+        private readonly ClassifyListingApplyLink $classifyListingApplyLink,
+    ) {}
+
     /**
      * @return array{
      *     id: int,
@@ -19,6 +23,8 @@ class BuildListingOpsItem
      *     country: string|null,
      *     url: string|null,
      *     applyUrl: string|null,
+     *     applyLinkStatus: string,
+     *     applyUrlFixedAt: string|null,
      *     languageRequirement: string|null,
      *     educationRequirement: string|null,
      *     postedAt: string|null,
@@ -41,6 +47,8 @@ class BuildListingOpsItem
             'country' => $listing->country,
             'url' => $listing->url,
             'applyUrl' => $listing->apply_url,
+            'applyLinkStatus' => $this->classifyListingApplyLink->status($listing),
+            'applyUrlFixedAt' => $listing->apply_url_fixed_at?->toISOString(),
             'languageRequirement' => $listing->language_requirement,
             'educationRequirement' => $listing->education_requirement,
             'postedAt' => $listing->posted_at?->toISOString(),

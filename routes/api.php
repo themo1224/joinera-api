@@ -7,10 +7,12 @@ use App\Http\Controllers\IdentityReadinessController;
 use App\Http\Controllers\InternalModeBConfirmController;
 use App\Http\Controllers\InternalModeBContextController;
 use App\Http\Controllers\InternalModeBFormMapController;
+use App\Http\Controllers\InternalModeBSceneController;
 use App\Http\Controllers\InternalModeBStepNavController;
 use App\Http\Controllers\InternalModeBUnexpectedControlsController;
 use App\Http\Controllers\ListingImportController;
 use App\Http\Controllers\StaffListingController;
+use App\Http\Controllers\StaffListingScrapeController;
 use App\Http\Controllers\MailboxController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ProfileCvController;
@@ -42,11 +44,12 @@ Route::prefix('v1')->group(function () {
     Route::middleware('mode_b_worker')->prefix('internal/mode-b')->group(function () {
         Route::get('applications/{application}', [InternalModeBContextController::class, 'show']);
         Route::get('applications/{application}/artifacts/{kind}', [InternalModeBContextController::class, 'artifact'])
-            ->whereIn('kind', ['cv', 'cover', 'passport', 'language_cert', 'education_cert']);
+            ->whereIn('kind', ['cv', 'cover', 'passport', 'language_cert', 'education_cert', 'photo']);
         Route::post('step-nav', InternalModeBStepNavController::class);
         Route::post('form-map', InternalModeBFormMapController::class);
         Route::post('unexpected-controls', InternalModeBUnexpectedControlsController::class);
         Route::post('confirm', InternalModeBConfirmController::class);
+        Route::post('scene', InternalModeBSceneController::class);
     });
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -75,7 +78,10 @@ Route::prefix('v1')->group(function () {
         Route::get('apply-limits', [ApplyLimitsController::class, 'show']);
 
         Route::get('listings', [StaffListingController::class, 'index'])->middleware('staff');
+        Route::get('listings/scrape-status', [StaffListingScrapeController::class, 'status'])->middleware('staff');
+        Route::post('listings/scrape', [StaffListingScrapeController::class, 'store'])->middleware('staff');
         Route::get('listings/{listing}', [StaffListingController::class, 'show'])->middleware('staff');
+        Route::put('listings/{listing}/apply-url', [StaffListingController::class, 'updateApplyUrl'])->middleware('staff');
         Route::post('listings/import', [ListingImportController::class, 'store'])->middleware('admin');
 
         Route::get('applicants', [ApplicantController::class, 'index'])->middleware('staff');
@@ -103,18 +109,22 @@ Route::prefix('v1')->group(function () {
         Route::post('users/{user}/mailbox/sync', [StaffMailboxController::class, 'sync'])->middleware('staff');
         Route::get('users/{user}/mailbox/messages', [StaffMailboxController::class, 'messages'])->middleware('staff');
         Route::get('users/{user}/mailbox/messages/{message}', [StaffMailboxController::class, 'showMessage'])->middleware('staff');
+        Route::get('users/{user}/mailbox/messages/{message}/attachments/{attachment}', [StaffMailboxController::class, 'downloadAttachment'])->middleware('staff');
         Route::post('users/{user}/mailbox/messages/{message}/reply', [StaffMailboxController::class, 'reply'])->middleware('staff');
         Route::get('users/{user}/site-identities', [StaffSiteIdentityController::class, 'index'])->middleware('staff');
         Route::post('users/{user}/site-identities', [StaffSiteIdentityController::class, 'store'])->middleware('admin');
         Route::get('users/{user}/identity/readiness', [StaffIdentityReadinessController::class, 'show'])->middleware('staff');
 
         Route::get('matches', [StaffMatchController::class, 'index'])->middleware('staff');
+        Route::post('matches/assign', [StaffMatchController::class, 'assign'])->middleware('staff');
         Route::post('matches/queue-selected', [StaffMatchController::class, 'queueSelected'])->middleware('staff');
         Route::post('matches/{match}/force-queue', [StaffMatchController::class, 'forceQueue'])->middleware('staff');
         Route::post('matches/{match}/not-a-fit', [StaffMatchController::class, 'notAFit'])->middleware('staff');
         Route::post('matches/{match}/approve-review', [StaffMatchController::class, 'approveReview'])->middleware('staff');
 
         Route::get('applications', [StaffApplicationController::class, 'index'])->middleware('staff');
+        Route::post('applications/bulk-retry-apply', [StaffApplicationController::class, 'bulkRetryApply'])
+            ->middleware('staff');
         Route::get('applications/{application}', [StaffApplicationController::class, 'show'])->middleware('staff');
         Route::get('applications/{application}/docs/sends', [StaffApplicationDocsController::class, 'listSends'])
             ->middleware('staff');

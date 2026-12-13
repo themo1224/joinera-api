@@ -38,19 +38,32 @@ return [
             explode(',', (string) env('JOINERA_SITES_V1', 'ausbildung.de,azubiyo,arbeitsagentur.de')),
         ))),
         'allow_non_de' => (bool) env('JOINERA_SITES_ALLOW_NON_DE', false),
+        // Optional override for intake keyword crawl (tests may set a small list).
+        // Empty/null → IndustryTaxonomy::intakeSearchTerms().
+        'intake_search_terms' => null,
+        // Include still-open listings posted within this many days (not "new today" only).
+        // Deeper max_pages + lookback early-stop (when list dates exist) grow the pool.
+        'intake_lookback_days' => max(1, (int) env('JOINERA_INTAKE_LOOKBACK_DAYS', 60)),
+        // Unfinished intake runs older than this are closed so scrape-status cannot stick on "running".
+        // Must be above RunSiteIntakeJob::$timeout (3600) so live crawls are not abandoned early.
+        'intake_stale_seconds' => max(300, (int) env('JOINERA_INTAKE_STALE_SECONDS', 7200)),
         'adapters' => [
             'ausbildung_de' => [
+                // Base only — crawl uses IndustryTaxonomy Suchbegriffe (?q=) per keyword.
                 'search_url' => env('JOINERA_AUSBILDUNG_DE_SEARCH_URL', 'https://www.ausbildung.de/suche/'),
                 'base_url' => env('JOINERA_AUSBILDUNG_DE_BASE_URL', 'https://www.ausbildung.de'),
-                'max_pages' => max(1, (int) env('JOINERA_AUSBILDUNG_DE_MAX_PAGES', 5)),
+                // Max pages per keyword (not a single open scrape). Deeper than 5 to reach older open ads.
+                'max_pages' => max(1, (int) env('JOINERA_AUSBILDUNG_DE_MAX_PAGES', 20)),
                 'http_timeout' => max(5, (int) env('JOINERA_AUSBILDUNG_DE_HTTP_TIMEOUT', 30)),
                 // live | fake — testing env always uses Fake in AppServiceProvider.
                 'http' => env('JOINERA_AUSBILDUNG_DE_HTTP', 'live'),
             ],
             'azubiyo' => [
+                // Base only — crawl uses IndustryTaxonomy Suchbegriffe (?q=) per keyword.
                 'search_url' => env('JOINERA_AZUBIYO_SEARCH_URL', 'https://www.azubiyo.de/stellenmarkt/'),
                 'base_url' => env('JOINERA_AZUBIYO_BASE_URL', 'https://www.azubiyo.de'),
-                'max_pages' => max(1, (int) env('JOINERA_AZUBIYO_MAX_PAGES', 5)),
+                // Max pages per keyword (not a single open scrape). Deeper than 5 to reach older open ads.
+                'max_pages' => max(1, (int) env('JOINERA_AZUBIYO_MAX_PAGES', 20)),
                 'http_timeout' => max(5, (int) env('JOINERA_AZUBIYO_HTTP_TIMEOUT', 60)),
                 'http_connect_timeout' => max(5, (int) env('JOINERA_AZUBIYO_HTTP_CONNECT_TIMEOUT', 20)),
                 'http_retries' => max(1, (int) env('JOINERA_AZUBIYO_HTTP_RETRIES', 3)),
@@ -73,7 +86,8 @@ return [
                     'JOINERA_ARBEITSAGENTUR_DE_PORTAL_BASE_URL',
                     'https://www.arbeitsagentur.de',
                 ),
-                'max_pages' => max(1, (int) env('JOINERA_ARBEITSAGENTUR_DE_MAX_PAGES', 5)),
+                // Max pages per keyword per channel; search uses was={Suchbegriff}.
+                'max_pages' => max(1, (int) env('JOINERA_ARBEITSAGENTUR_DE_MAX_PAGES', 20)),
                 'http_timeout' => max(5, (int) env('JOINERA_ARBEITSAGENTUR_DE_HTTP_TIMEOUT', 60)),
                 'http_connect_timeout' => max(5, (int) env('JOINERA_ARBEITSAGENTUR_DE_HTTP_CONNECT_TIMEOUT', 20)),
                 'http_retries' => max(1, (int) env('JOINERA_ARBEITSAGENTUR_DE_HTTP_RETRIES', 3)),
@@ -97,11 +111,19 @@ return [
     ],
 
     'match' => [
-        // When true, RematchCandidateAgainstListings SQL-prefilters DE-compatible +
-        // industry-compatible listings (Proposed set preserved; Skipped for excluded
-        // hard-fail listings may not refresh). Default off for full-scan parity.
-        // Prod enable: human-approve listings.country index if EXPLAIN requires it.
-        'rematch_listing_prefilter' => (bool) env('JOINERA_REMATCH_LISTING_PREFILTER', false),
+        // When true (default), RematchCandidateAgainstListings SQL-prefilters
+        // DE-compatible country (null, blank, or DE) and industry-compatible
+        // categories, including same-ladder families and blank category so Staff
+        // Review for unclear industry still runs. Empty profile industry lists
+        // are not category-filtered. Existing candidate_listing_matches rows for
+        // the user are always re-selected, so Proposed/Review/Skipped/Queued
+        // refresh even when they fall outside the prefilter. Listings that never
+        // matched and fail the prefilter are not written.
+        // listings.country btree (country stored uppercase). See DOCKER.md.
+        'rematch_listing_prefilter' => filter_var(
+            env('JOINERA_REMATCH_LISTING_PREFILTER', true),
+            FILTER_VALIDATE_BOOLEAN,
+        ),
         // Default proposed list hides weak / adjacent-ladder rows below this score.
         // Staff can pass includeWeak=1 to widen.
         'min_proposed_rank_score' => max(0, min(100, (int) env('JOINERA_MIN_PROPOSED_RANK_SCORE', 60))),
@@ -111,6 +133,18 @@ return [
         // Q17: Applications per Candidate per active window (not profile CVs).
         'cap' => max(1, (int) env('JOINERA_APPLY_CAP', 10)),
         'cap_window' => env('JOINERA_APPLY_CAP_WINDOW', 'daily'), // daily|weekly
+        // Metric #8 — after N consecutive same retryable stop_reason, pause as challenge.
+        'same_stop_reason_limit' => max(1, (int) env('JOINERA_APPLY_SAME_STOP_REASON_LIMIT', 3)),
+        // Phase 6 — entry/handoff scene codes trip sooner (default 2).
+        'scene_handoff_stop_reason_limit' => max(1, (int) env('JOINERA_APPLY_SCENE_HANDOFF_STOP_REASON_LIMIT', 2)),
+        // Applying + no open attempt + no progress → Staff-visible pause.
+        'stale_applying_seconds' => max(60, (int) env('JOINERA_APPLY_STALE_APPLYING_SECONDS', 1800)),
+        // Soft anti-block denials (cap/cooldown): release attempt + re-dispatch later instead of hard-fail pause.
+        'slot_defer_seconds' => max(60, (int) env('JOINERA_APPLY_SLOT_DEFER_SECONDS', 3600)),
+        // Global Mode B single-flight (VPS: one browser-worker). At most N apps in preparing_docs/applying.
+        'max_in_flight' => max(1, (int) env('JOINERA_APPLY_MAX_IN_FLIGHT', 1)),
+        // Delayed re-dispatch when serial gate denies docs/submit start.
+        'in_flight_defer_seconds' => max(15, (int) env('JOINERA_APPLY_IN_FLIGHT_DEFER_SECONDS', 60)),
     ],
 
     // Plan 32 / P0-14 — human-like anti-block layers (null = inactive / configured=false).
@@ -140,9 +174,14 @@ return [
         'fallback_phone' => (string) env('JOINERA_MODE_B_FALLBACK_PHONE', ''),
         // Legacy board Easy-Apply claim/path (Azubiyo/BA love-path probes). Default off — company site only.
         'allow_board_apply' => (bool) env('JOINERA_MODE_B_ALLOW_BOARD_APPLY', false),
+        // Phase 6 — kill-switch: force all Mode B AI task endpoints off (mirror worker MODE_B_AI_HEURISTIC_ONLY).
+        'ai_heuristic_only' => ($modeBAiHeuristicOnly = filter_var(
+            env('JOINERA_MODE_B_AI_HEURISTIC_ONLY', false),
+            FILTER_VALIDATE_BOOLEAN
+        )),
         // AI Step Navigator — worker POSTs scrubbed control snapshots; default off.
         'ai_step_nav' => [
-            'enabled' => filter_var(env('JOINERA_MODE_B_AI_STEP_NAV', true), FILTER_VALIDATE_BOOLEAN),
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_STEP_NAV', true), FILTER_VALIDATE_BOOLEAN),
             'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_STEP_NAV_MIN_CONFIDENCE', 0.6))),
             'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_STEP_NAV_TIMEOUT', 15)),
             // Plan 41 — fuller page_text/a11y context.
@@ -152,7 +191,7 @@ return [
         ],
         // Plan 40 — AI form-map (label → candidate value). Prefer a stronger model than step-nav.
         'ai_form_map' => [
-            'enabled' => filter_var(env('JOINERA_MODE_B_AI_FORM_MAP', true), FILTER_VALIDATE_BOOLEAN),
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_FORM_MAP', true), FILTER_VALIDATE_BOOLEAN),
             'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_FORM_MAP_MIN_CONFIDENCE', 0.7))),
             'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_FORM_MAP_TIMEOUT', 30)),
             'max_tokens' => max(128, (int) env('JOINERA_MODE_B_AI_FORM_MAP_MAX_TOKENS', 1200)),
@@ -161,7 +200,7 @@ return [
         ],
         // Unexpected / blocking controls (Dokument-Typ, required selects, consent, modals).
         'ai_unexpected_controls' => [
-            'enabled' => filter_var(env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS', true), FILTER_VALIDATE_BOOLEAN),
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS', true), FILTER_VALIDATE_BOOLEAN),
             'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS_MIN_CONFIDENCE', 0.7))),
             'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS_TIMEOUT', 30)),
             'max_tokens' => max(128, (int) env('JOINERA_MODE_B_AI_UNEXPECTED_CONTROLS_MAX_TOKENS', 900)),
@@ -169,11 +208,19 @@ return [
         ],
         // Thank-you / page-state second opinion after heuristic confirmSuccess miss.
         'ai_confirm' => [
-            'enabled' => filter_var(env('JOINERA_MODE_B_AI_CONFIRM', true), FILTER_VALIDATE_BOOLEAN),
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_CONFIRM', true), FILTER_VALIDATE_BOOLEAN),
             'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_CONFIRM_MIN_CONFIDENCE', 0.75))),
             'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_CONFIRM_TIMEOUT', 20)),
             'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_CONFIRM_MAX_TOKENS', 350)),
             'model' => trim((string) env('JOINERA_MODE_B_AI_CONFIRM_MODEL', '')),
+        ],
+        // Phase 2 — AI scene classify when heuristic is ambiguous / low confidence.
+        'ai_scene' => [
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_SCENE', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_SCENE_MIN_CONFIDENCE', 0.7))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_SCENE_TIMEOUT', 15)),
+            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_SCENE_MAX_TOKENS', 200)),
+            'model' => trim((string) env('JOINERA_MODE_B_AI_SCENE_MODEL', '')),
         ],
     ],
     // P0-13 preparing_docs: cover (+ CV when category differs) via LlmClient + PdfRenderer.
@@ -247,37 +294,46 @@ return [
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],
                 ],
             ),
-            // Apply path: success over cost. Form fill + wizard nav must not cheap out.
+            // Apply path: Softgarden/Dr Wolff — Sonnet-first for form + nav + confirm.
             'mode_b_form_map' => \App\Support\AiTaskChain::fromEnv(
                 'JOINERA_AI_TASK_MODE_B_FORM_MAP',
                 [
-                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                 ],
             ),
             'mode_b_step_nav' => \App\Support\AiTaskChain::fromEnv(
                 'JOINERA_AI_TASK_MODE_B_STEP_NAV',
                 [
-                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                 ],
             ),
             'mode_b_unexpected_controls' => \App\Support\AiTaskChain::fromEnv(
                 'JOINERA_AI_TASK_MODE_B_UNEXPECTED_CONTROLS',
                 [
-                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                 ],
             ),
             'mode_b_confirm' => \App\Support\AiTaskChain::fromEnv(
                 'JOINERA_AI_TASK_MODE_B_CONFIRM',
                 [
-                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                ],
+            ),
+            // Same Sonnet-first chain as other Mode B tasks (gpt-5-mini is deprecated).
+            'mode_b_scene' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_SCENE',
+                [
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
                 ],
             ),
             'residual_llm' => \App\Support\AiTaskChain::fromEnv(

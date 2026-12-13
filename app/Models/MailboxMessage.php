@@ -6,6 +6,7 @@ use App\Enums\MailboxMessageDirection;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
     'mailbox_identity_id',
@@ -39,6 +40,14 @@ class MailboxMessage extends Model
     }
 
     /**
+     * @return HasMany<MailboxMessageAttachment, $this>
+     */
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(MailboxMessageAttachment::class);
+    }
+
+    /**
      * @return array{
      *     id: int,
      *     direction: string,
@@ -50,7 +59,8 @@ class MailboxMessage extends Model
      *     receivedAt: string|null,
      *     sentAt: string|null,
      *     inReplyToMessageId: int|null,
-     *     createdAt: string|null
+     *     createdAt: string|null,
+     *     attachments: list<array{id:int,filename:string,mimeType:string,sizeBytes:int,createdAt:string|null}>
      * }
      */
     public function toPublicArray(): array
@@ -67,6 +77,12 @@ class MailboxMessage extends Model
             'sentAt' => $this->sent_at?->toISOString(),
             'inReplyToMessageId' => $this->in_reply_to_message_id,
             'createdAt' => $this->created_at?->toISOString(),
+            'attachments' => $this->relationLoaded('attachments')
+                ? $this->attachments
+                    ->map(fn (MailboxMessageAttachment $attachment): array => $attachment->toPublicArray())
+                    ->values()
+                    ->all()
+                : [],
         ];
     }
 

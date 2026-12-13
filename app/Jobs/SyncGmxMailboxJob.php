@@ -5,6 +5,7 @@ namespace App\Jobs;
 use App\Contracts\MailboxInboundSync;
 use App\Enums\MailboxState;
 use App\Models\MailboxIdentity;
+use App\Services\Apply\HealApplicationsFromThankYouMail;
 use App\Services\RecordMailboxDisconnectedAlert;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -20,6 +21,7 @@ class SyncGmxMailboxJob implements ShouldQueue
     public function handle(
         MailboxInboundSync $inboundSync,
         RecordMailboxDisconnectedAlert $recordMailboxDisconnectedAlert,
+        HealApplicationsFromThankYouMail $healThankYouMail,
     ): void {
         $mailbox = MailboxIdentity::query()->find($this->mailboxIdentityId);
 
@@ -42,6 +44,14 @@ class SyncGmxMailboxJob implements ShouldQueue
             return;
         }
 
-        $inboundSync->sync($mailbox);
+        $result = $inboundSync->sync($mailbox);
+        if ($result->authFailed || $result->error !== null) {
+            return;
+        }
+
+        $fresh = MailboxIdentity::query()->find($this->mailboxIdentityId);
+        if ($fresh !== null) {
+            $healThankYouMail->forMailbox($fresh);
+        }
     }
 }

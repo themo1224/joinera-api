@@ -12,12 +12,16 @@ use App\Exceptions\MailboxTakenException;
 use App\Http\Requests\AttachMailboxCredentialsRequest;
 use App\Http\Requests\ReplyMailboxMessageRequest;
 use App\Models\MailboxMessage;
+use App\Models\MailboxMessageAttachment;
 use App\Models\User;
+use App\Services\Apply\HealApplicationsFromThankYouMail;
 use App\Services\AttachGmxMailbox;
 use App\Services\ReplyMailboxMessage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StaffMailboxController extends Controller
 {
@@ -25,6 +29,7 @@ class StaffMailboxController extends Controller
         private readonly AttachGmxMailbox $attachGmxMailbox,
         private readonly ReplyMailboxMessage $replyMailboxMessage,
         private readonly MailboxInboundSync $inboundSync,
+        private readonly HealApplicationsFromThankYouMail $healThankYouMail,
     ) {}
 
     public function show(User $user): JsonResponse
@@ -165,9 +170,17 @@ class StaffMailboxController extends Controller
             ], $fresh?->toPublicArray() ?? []), 422);
         }
 
+        $heal = ['healed' => 0, 'considered' => 0, 'skipped' => 0];
+        if ($fresh !== null) {
+            $heal = $this->healThankYouMail->forMailbox($fresh);
+        }
+
         return response()->json(array_merge(
             $fresh?->toPublicArray() ?? [],
-            ['upserted' => $result->upserted],
+            [
+                'upserted' => $result->upserted,
+                'thankYouHealed' => $heal['healed'],
+            ],
         ));
     }
 
@@ -226,7 +239,39 @@ class StaffMailboxController extends Controller
             ], 404);
         }
 
-        return response()->json($message->toPublicArray());
+        return response()->json($message->load('attachments')->toPublicArray());
+    }
+
+    public function downloadAttachment(User $user, MailboxMessage $message, MailboxMessageAttachment $attachment): StreamedResponse|JsonResponse
+    {
+        if ($user->role !== Role::User) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Not found.',
+            ], 404);
+        }
+
+        $mailbox = $user->mailboxIdentity()->first();
+
+        if ($mailbox === null || $message->mailbox_identity_id !== $mailbox->id || $attachment->mailbox_message_id !== $message->id) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Attachment not found.',
+            ], 404);
+        }
+
+        if (! Storage::disk($attachment->storage_disk)->exists($attachment->storage_path)) {
+            return response()->json([
+                'code' => 'not_found',
+                'message' => 'Attachment file is missing on disk.',
+            ], 404);
+        }
+
+        return Storage::disk($attachment->storage_disk)->response(
+            $attachment->storage_path,
+            $attachment->filename,
+            ['Content-Type' => $attachment->mime_type],
+        );
     }
 
     public function reply(ReplyMailboxMessageRequest $request, User $user, MailboxMessage $message): JsonResponse

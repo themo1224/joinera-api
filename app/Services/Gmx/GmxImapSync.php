@@ -8,6 +8,7 @@ use App\Enums\MailboxState;
 use App\Exceptions\MailboxAuthFailedException;
 use App\Models\MailboxIdentity;
 use App\Models\MailboxMessage;
+use App\Services\PersistMailboxMessageAttachments;
 use App\Services\RecordMailboxDisconnectedAlert;
 use App\Support\Mailbox\SyncResult;
 use Illuminate\Support\Facades\Log;
@@ -19,6 +20,7 @@ class GmxImapSync implements MailboxInboundSync
     public function __construct(
         private readonly MinimalImapClient $client,
         private readonly RecordMailboxDisconnectedAlert $recordMailboxDisconnectedAlert,
+        private readonly PersistMailboxMessageAttachments $persistMailboxMessageAttachments,
     ) {}
 
     public function verify(string $address, string $password): void
@@ -79,12 +81,13 @@ class GmxImapSync implements MailboxInboundSync
                     $bodyText = $row['body_text'] !== null ? $this->utf8((string) $row['body_text']) : null;
                     $bodyHtml = $row['body_html'] !== null ? $this->utf8((string) $row['body_html']) : null;
 
-                    if ($bodyText !== null && strlen($bodyText) > 60_000) {
-                        $bodyText = substr($bodyText, 0, 60_000)."\n…[truncated]";
+                    if ($bodyText !== null && strlen($bodyText) > 80_000) {
+                        $bodyText = substr($bodyText, 0, 80_000)."\n…[truncated]";
                     }
 
-                    if ($bodyHtml !== null && strlen($bodyHtml) > 60_000) {
-                        $bodyHtml = substr($bodyHtml, 0, 60_000)."\n…[truncated]";
+                    // Allow inlined cid data-URIs; mediumText column supports up to 16MB.
+                    if ($bodyHtml !== null && strlen($bodyHtml) > 900_000) {
+                        $bodyHtml = substr($bodyHtml, 0, 900_000)."\n…[truncated]";
                     }
 
                     $message = MailboxMessage::query()->updateOrCreate(
@@ -103,6 +106,11 @@ class GmxImapSync implements MailboxInboundSync
                             'sent_at' => null,
                         ],
                     );
+
+                    $attachmentRows = is_array($row['attachments'] ?? null) ? $row['attachments'] : [];
+                    if ($attachmentRows !== []) {
+                        $this->persistMailboxMessageAttachments->handle($message, $attachmentRows);
+                    }
 
                     if ($message->wasRecentlyCreated || $message->wasChanged()) {
                         $upserted++;

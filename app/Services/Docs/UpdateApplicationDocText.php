@@ -40,6 +40,7 @@ class UpdateApplicationDocText
             ApplicationStatus::Queued,
             ApplicationStatus::PreparingDocs,
             ApplicationStatus::Applying,
+            ApplicationStatus::Paused,
         ], true)) {
             return [
                 'ok' => false,
@@ -73,7 +74,7 @@ class UpdateApplicationDocText
             ];
         }
 
-        $application->loadMissing(['user.profile', 'listing']);
+        $application->loadMissing(['user.profile', 'user.profileDocumentAssets', 'listing']);
         $user = $application->user;
         $profile = $user?->profile;
         if ($user === null || $profile === null) {

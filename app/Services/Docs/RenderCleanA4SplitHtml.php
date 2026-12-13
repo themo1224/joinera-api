@@ -27,7 +27,7 @@ class RenderCleanA4SplitHtml
     private const DIVIDER = '#E0E0E0';
 
     public function __construct(
-        private readonly ?ResolveApplicantPhotoDataUri $resolvePhoto = null,
+        private readonly ResolveApplicantPhotoDataUri $resolvePhoto = new ResolveApplicantPhotoDataUri,
     ) {}
 
     public function cv(User $user, Profile $profile, string $aboutText): string
@@ -343,6 +343,12 @@ HTML;
   border-radius: 24px;
   line-height: 48px;
 }
+.avatar-photo-wrap {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  overflow: hidden;
+}
 .avatar-photo {
   width: 48px;
   height: 48px;
@@ -355,12 +361,12 @@ CSS;
 
     private function avatarHtml(User $user): string
     {
-        $photoUri = $this->resolvePhoto?->handle($user);
+        $photoUri = $this->resolvePhoto->handle($user);
         if (is_string($photoUri) && str_starts_with($photoUri, 'data:image/')) {
             // Data URI is generated from our storage bytes — still escape quotes.
             $safe = htmlspecialchars($photoUri, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
-            return '<img class="avatar-photo" src="'.$safe.'" width="48" height="48" alt="" />';
+            return '<div class="avatar-photo-wrap"><img class="avatar-photo" src="'.$safe.'" width="48" height="48" alt="" /></div>';
         }
 
         $initials = $this->e($this->initials($this->displayName($user)));

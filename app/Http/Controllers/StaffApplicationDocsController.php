@@ -206,6 +206,7 @@ class StaffApplicationDocsController extends Controller
             ApplicationStatus::Queued,
             ApplicationStatus::PreparingDocs,
             ApplicationStatus::Applying,
+            ApplicationStatus::Paused,
         ], true)) {
             return response()->json([
                 'code' => 'docs_generate_not_allowed',

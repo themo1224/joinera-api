@@ -3,24 +3,29 @@
 namespace Tests\Feature;
 
 use App\Contracts\LlmClient;
+use App\Contracts\PdfRenderer;
 use App\Enums\ApplicationStatus;
 use App\Enums\DocArtifactKind;
 use App\Enums\DocGenerationRule;
 use App\Enums\DocsFailureCode;
+use App\Enums\DocumentAssetKind;
 use App\Events\ApplicationStatusChanged;
 use App\Exceptions\LlmRequestException;
 use App\Jobs\PrepareApplicationDocsJob;
+use App\Jobs\SubmitApplicationJob;
 use App\Models\Application;
 use App\Models\CvAsset;
 use App\Models\DocArtifact;
 use App\Models\Listing;
 use App\Models\Profile;
+use App\Models\ProfileDocumentAsset;
 use App\Models\User;
 use App\Services\Ai\FakeLlmClient;
 use App\Services\Docs\FakePdfRenderer;
 use App\Services\Docs\PrepareApplicationDocuments;
 use App\Support\LlmChatResult;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
@@ -44,6 +49,7 @@ class PrepareApplicationDocsTest extends TestCase
         parent::setUp();
 
         Storage::fake('local');
+        Bus::fake([SubmitApplicationJob::class]);
         config([
             'joinera.docs.disk' => 'local',
             'joinera.docs.regenerate_max_per_hour' => 5,
@@ -94,6 +100,120 @@ class PrepareApplicationDocsTest extends TestCase
                 && $event->from === ApplicationStatus::PreparingDocs->value
                 && $event->to === ApplicationStatus::Applying->value;
         });
+    }
+
+    public function test_master_cv_prepare_embeds_profile_photo_in_cv_html(): void
+    {
+        $capture = new class implements PdfRenderer
+        {
+            /** @var list<string> */
+            public array $htmls = [];
+
+            public function render(string $html): string
+            {
+                $this->htmls[] = $html;
+
+                return "%PDF-1.4\n%captured\n%%EOF\n";
+            }
+        };
+        $this->app->instance(PdfRenderer::class, $capture);
+        Bus::fake([SubmitApplicationJob::class]);
+
+        /** @var FakeLlmClient $llm */
+        $llm = app(FakeLlmClient::class);
+        $llm->queueContent(
+            "Sehr geehrte Damen und Herren,\n\nich bewerbe mich mit Interesse.\n\nMit freundlichen Grüßen"
+        );
+        $this->app->instance(LlmClient::class, $llm);
+
+        $master = "Über mich\nMaster with photo.";
+        $application = $this->makeQueuedApplication(
+            industry: 'IT',
+            category: 'nursing',
+            withBaseCv: false,
+            masterCvBody: $master,
+        );
+
+        $photoBytes = $this->makeTinyJpeg();
+        $photoPath = 'profile-docs/'.$application->user_id.'/photo/avatar.jpg';
+        Storage::disk('local')->put($photoPath, $photoBytes);
+        ProfileDocumentAsset::query()->create([
+            'user_id' => $application->user_id,
+            'kind' => DocumentAssetKind::Photo,
+            'disk' => 'local',
+            'path' => $photoPath,
+            'original_name' => 'avatar.jpg',
+            'mime' => 'image/jpeg',
+            'size' => strlen($photoBytes),
+        ]);
+
+        app(PrepareApplicationDocuments::class)->handle($application->id);
+
+        $application->refresh();
+        $this->assertSame(ApplicationStatus::Applying, $application->status);
+        $this->assertNotEmpty($capture->htmls);
+
+        $cvHtml = $capture->htmls[0];
+        $this->assertStringContainsString('class="avatar-photo-wrap"', $cvHtml);
+        $this->assertStringContainsString('class="avatar-photo"', $cvHtml);
+        $this->assertStringContainsString('data:image/jpeg;base64,', $cvHtml);
+        $this->assertStringNotContainsString('class="avatar">', $cvHtml);
+    }
+
+    public function test_same_category_with_profile_draft_prefers_styled_cv_over_base_pdf(): void
+    {
+        $capture = new class implements PdfRenderer
+        {
+            /** @var list<string> */
+            public array $htmls = [];
+
+            public function render(string $html): string
+            {
+                $this->htmls[] = $html;
+
+                return "%PDF-1.4\n%styled\n%%EOF\n";
+            }
+        };
+        $this->app->instance(PdfRenderer::class, $capture);
+        Bus::fake([SubmitApplicationJob::class]);
+
+        /** @var FakeLlmClient $llm */
+        $llm = app(FakeLlmClient::class);
+        $llm->queueContent(
+            "Sehr geehrte Damen und Herren,\n\nich bewerbe mich.\n\nMit freundlichen Grüßen"
+        );
+        $this->app->instance(LlmClient::class, $llm);
+
+        $application = $this->makeQueuedApplication(
+            industry: 'IT',
+            category: 'IT',
+            withBaseCv: true,
+            masterCvBody: null,
+            about: 'Ops-fokussierte Bewerberin mit Laravel-Erfahrung.',
+        );
+
+        app(PrepareApplicationDocuments::class)->handle($application->id);
+
+        $application->refresh();
+        $this->assertSame(ApplicationStatus::Applying, $application->status);
+        $this->assertNull($application->docs_failure_code);
+
+        $cv = DocArtifact::query()
+            ->where('application_id', $application->id)
+            ->where('kind', DocArtifactKind::Cv)
+            ->first();
+        $this->assertNotNull($cv);
+        $this->assertFalse($cv->cache_hit);
+        $this->assertSame(DocGenerationRule::CoverOnly, $cv->rule);
+        $this->assertNotEmpty($capture->htmls);
+        $this->assertStringContainsString('Ops-fokussierte Bewerberin', $capture->htmls[0]);
+        $this->assertStringContainsString('Über mich', $capture->htmls[0]);
+        // Profile-style single-column body — not the two-column cv() layout.
+        $this->assertStringNotContainsString('class="cols"', $capture->htmls[0]);
+        $this->assertStringContainsString(
+            'Ops-fokussierte Bewerberin',
+            Storage::disk('local')->get($cv->path.'.txt')
+        );
     }
 
     public function test_same_category_with_master_cv_prefers_master_over_base_pdf(): void
@@ -199,6 +319,21 @@ class PrepareApplicationDocsTest extends TestCase
 
     public function test_different_category_stores_new_cv_and_cover(): void
     {
+        $capture = new class implements PdfRenderer
+        {
+            /** @var list<string> */
+            public array $htmls = [];
+
+            public function render(string $html): string
+            {
+                $this->htmls[] = $html;
+
+                return "%PDF-1.4\n%generated\n%%EOF\n";
+            }
+        };
+        $this->app->instance(PdfRenderer::class, $capture);
+        Bus::fake([SubmitApplicationJob::class]);
+
         $application = $this->makeQueuedApplication(industry: 'IT', category: 'nursing', withBaseCv: true);
 
         app(PrepareApplicationDocuments::class)->handle($application->id);
@@ -223,6 +358,10 @@ class PrepareApplicationDocsTest extends TestCase
         $this->assertSame(DocGenerationRule::CvAndCover, $cover->rule);
         $this->assertNotNull($cv->llm_model);
         $this->assertNotNull($cover->llm_model);
+        $this->assertNotEmpty($capture->htmls);
+        // Apply CV must use profile-style cvBody layout, not two-column cv().
+        $this->assertStringContainsString('class="body"', $capture->htmls[0]);
+        $this->assertStringNotContainsString('class="cols"', $capture->htmls[0]);
     }
 
     public function test_missing_listing_category_generates_cv_and_cover_interim(): void
@@ -255,8 +394,10 @@ class PrepareApplicationDocsTest extends TestCase
 
         /** @var FakeLlmClient $llm */
         $llm = app(FakeLlmClient::class);
-        $llm->queueContent(FakePdfRenderer::HTML_MARKER.' cv body');
-        $llm->queueContent(FakePdfRenderer::HTML_MARKER.' cover body');
+        $llm->queueContent(FakePdfRenderer::HTML_MARKER.' cv body.');
+        $llm->queueContent(
+            FakePdfRenderer::HTML_MARKER." cover body.\n\nMit freundlichen Grüßen"
+        );
         $this->app->instance(LlmClient::class, $llm);
 
         app(PrepareApplicationDocuments::class)->handle($application->id);
@@ -305,10 +446,15 @@ class PrepareApplicationDocsTest extends TestCase
             }
         });
 
-        app(PrepareApplicationDocuments::class)->handle($application->id);
+        try {
+            app(PrepareApplicationDocuments::class)->handle($application->id);
+            $this->fail('Expected LlmRequestException for empty cover letter.');
+        } catch (LlmRequestException) {
+            // Incomplete/empty cover throws after setting docs_failure_code.
+        }
 
         $application->refresh();
-        $this->assertSame(DocsFailureCode::LlmEmpty->value, $application->docs_failure_code);
+        $this->assertSame(DocsFailureCode::LlmFailed->value, $application->docs_failure_code);
         $this->assertSame(0, DocArtifact::query()->where('application_id', $application->id)->count());
     }
 
@@ -412,11 +558,27 @@ class PrepareApplicationDocsTest extends TestCase
         $this->assertSame(0, DocArtifact::query()->where('application_id', $application->id)->count());
     }
 
+    private function makeTinyJpeg(): string
+    {
+        $image = imagecreatetruecolor(16, 16);
+        $this->assertNotFalse($image);
+        $color = imagecolorallocate($image, 30, 120, 200);
+        imagefilledrectangle($image, 0, 0, 15, 15, $color);
+        ob_start();
+        imagejpeg($image, null, 90);
+        $bytes = ob_get_clean();
+        imagedestroy($image);
+        $this->assertIsString($bytes);
+
+        return $bytes;
+    }
+
     private function makeQueuedApplication(
         ?string $industry,
         ?string $category,
         bool $withBaseCv,
         ?string $masterCvBody = null,
+        ?string $about = null,
     ): Application {
         $user = User::factory()->create();
 
@@ -428,6 +590,7 @@ class PrepareApplicationDocsTest extends TestCase
             'province' => 'BE',
             'language' => 'de',
             'master_cv_body' => $masterCvBody,
+            'about' => $about,
         ]);
         $profile->save();
 

@@ -168,7 +168,9 @@ class RenderCleanA4SplitHtmlTest extends TestCase
         $cvBody = $renderer->cvBody($user, $profile, "Über mich\n\nText.");
 
         foreach ([$cv, $cover, $cvBody] as $html) {
+            $this->assertStringContainsString('class="avatar-photo-wrap"', $html);
             $this->assertStringContainsString('class="avatar-photo"', $html);
+            $this->assertStringContainsString('overflow: hidden', $html);
             $this->assertStringContainsString($photoUri, $html);
             $this->assertStringNotContainsString('class="avatar">LH</div>', $html);
         }

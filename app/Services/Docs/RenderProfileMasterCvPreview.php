@@ -21,6 +21,7 @@ class RenderProfileMasterCvPreview
      */
     public function handle(User $user): array
     {
+        $user->loadMissing('profileDocumentAssets');
         $profile = $user->profile ?? $user->ensureProfile();
         $read = $this->readMasterCvText->handle($profile);
         $text = trim($read['text']);

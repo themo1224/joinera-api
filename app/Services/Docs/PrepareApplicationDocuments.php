@@ -16,6 +16,7 @@ use App\Models\CvAsset;
 use App\Models\DocArtifact;
 use App\Models\Listing;
 use App\Models\Profile;
+use App\Services\Apply\ApplyInFlightGate;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -38,6 +39,7 @@ class PrepareApplicationDocuments
         private readonly PdfRenderer $pdfRenderer,
         private readonly StoreDocArtifact $storeArtifact,
         private readonly BuildCvBodyDraftFromProfile $cvBodyDraft,
+        private readonly ReadProfileMasterCvText $readMasterCvText,
     ) {}
 
     public function handle(int $applicationId, bool $force = false): void
@@ -57,13 +59,37 @@ class PrepareApplicationDocuments
             return;
         }
 
-        // force=true also allows Queued so Staff can recover via Admin Generate docs.
+        // force=true also allows Queued/Paused so Staff can recover via Admin Generate docs.
         $allowed = $force
-            ? [ApplicationStatus::Queued, ApplicationStatus::PreparingDocs, ApplicationStatus::Applying]
+            ? [
+                ApplicationStatus::Queued,
+                ApplicationStatus::PreparingDocs,
+                ApplicationStatus::Applying,
+                ApplicationStatus::Paused,
+            ]
             : [ApplicationStatus::Queued, ApplicationStatus::PreparingDocs];
 
         if (! in_array($application->status, $allowed, true)) {
             return;
+        }
+
+        $stayInPlace = $force && in_array($application->status, [
+            ApplicationStatus::Applying,
+            ApplicationStatus::Paused,
+        ], true);
+
+        // Defense in depth: do not leave queued → preparing_docs while another pipeline holds the slot.
+        if (! $stayInPlace && $application->status === ApplicationStatus::Queued) {
+            $gate = app(ApplyInFlightGate::class);
+            if (! $gate->tryAcquire($application->id)) {
+                Log::info('docs.prepare_deferred_serial_gate', [
+                    'application_id' => $application->id,
+                    'in_flight' => $gate->countInFlight(),
+                    'max_in_flight' => $gate->maxInFlight(),
+                ]);
+
+                return;
+            }
         }
 
         if (! $this->consumeRateLimit($application->id)) {
@@ -72,15 +98,13 @@ class PrepareApplicationDocuments
             return;
         }
 
-        $wasApplying = $application->status === ApplicationStatus::Applying;
-
-        if ($force && $wasApplying) {
+        if ($stayInPlace) {
             $this->clearFailureCode($application);
         } else {
             $this->markPreparing($application);
         }
 
-        $application->loadMissing(['user.profile', 'user.cvAsset', 'listing']);
+        $application->loadMissing(['user.profile', 'user.cvAsset', 'user.profileDocumentAssets', 'listing']);
         $profile = $application->user?->profile;
         $listing = $application->listing;
 
@@ -134,7 +158,7 @@ class PrepareApplicationDocuments
             return;
         }
 
-        if ($wasApplying) {
+        if ($stayInPlace) {
             $this->clearFailureCode($application);
 
             return;
@@ -165,6 +189,7 @@ class PrepareApplicationDocuments
 
     private function prepareCoverOnly(Application $application, Profile $profile, Listing $listing): void
     {
+        // Prefer the same styled Clean A4 master/profile CV the profile page previews.
         if ($this->prepareFromMasterCv($application, $profile, $listing, DocGenerationRule::CoverOnly)) {
             return;
         }
@@ -172,12 +197,13 @@ class PrepareApplicationDocuments
         $cvAsset = $application->user?->cvAsset;
         $pdfBytes = $this->readBaseCvPdf($cvAsset);
         if ($pdfBytes === null) {
-            // CV is optional enrichment — generate Lebenslauf + Anschreiben from profile.
+            // No profile CV body and no upload — generate Lebenslauf + Anschreiben.
             $this->prepareCvAndCover($application, $profile, $listing);
 
             return;
         }
 
+        // Last resort only: no stored/draft master CV text available yet.
         $this->storeArtifact->handle(
             $application,
             DocArtifactKind::Cv,
@@ -242,18 +268,18 @@ class PrepareApplicationDocuments
             return;
         }
 
-        $cvPdf = $this->pdfRenderer->render(
-            $this->renderHtml->cv($user, $profile, $cv->text),
-        );
-        $coverPdf = $this->pdfRenderer->render(
-            $this->renderHtml->cover($user, $profile, $cover->text, $listing),
-        );
-
-        // Richer sidecar so Staff Edit opens with full CV body (LLM about + structured profile).
+        // Same single-column Clean A4 layout as profile PDF preview (not two-column cv()).
         $cvSidecar = $this->cvBodyDraft->handle($profile, $cv->text);
         if ($cvSidecar === '') {
             $cvSidecar = $cv->text;
         }
+
+        $cvPdf = $this->pdfRenderer->render(
+            $this->renderHtml->cvBody($user, $profile, $cvSidecar),
+        );
+        $coverPdf = $this->pdfRenderer->render(
+            $this->renderHtml->cover($user, $profile, $cover->text, $listing),
+        );
 
         $this->storeArtifact->handle(
             $application,
@@ -275,9 +301,10 @@ class PrepareApplicationDocuments
     }
 
     /**
-     * A1: when staff saved a master CV body, prefer it over base-PDF copy / LLM CV about.
+     * Prefer the same CV body the profile page previews: stored master, else profile draft.
+     * Always render with {@see RenderCleanA4SplitHtml::cvBody()} (styled single-column).
      *
-     * @return bool true when master was used (caller should return)
+     * @return bool true when styled profile CV was used (caller should return)
      */
     private function prepareFromMasterCv(
         Application $application,
@@ -285,7 +312,7 @@ class PrepareApplicationDocuments
         Listing $listing,
         DocGenerationRule $rule,
     ): bool {
-        $master = trim((string) ($profile->master_cv_body ?? ''));
+        $master = trim($this->readMasterCvText->handle($profile)['text']);
         if ($master === '') {
             return false;
         }

@@ -13,6 +13,7 @@ use App\Services\Documents\IdentityMismatchGuard;
 use App\Support\CvParseResult;
 use App\Support\DateOfBirthPlausibility;
 use App\Support\Documents\DocumentIngestionResult;
+use App\Support\SanitizeProfileFreeText;
 
 /**
  * CV-only PDF AI extraction (Claude/OpenAI via routed LlmClient).
@@ -76,9 +77,14 @@ class AnalyzeApplicantCvWithAi
         $guard = $this->identityGuard->evaluate((string) $user->name, $detectedNames);
         $blocked = ! $guard['ok'];
 
+        $freeText = SanitizeProfileFreeText::sanitizePair(
+            $this->stringField($fields, 'about'),
+            $this->stringField($fields, 'work_residence_note'),
+        );
+
         $ingestion = new DocumentIngestionResult(
             preferredOccupation: $this->stringField($fields, 'preferred_occupation'),
-            about: $this->stringField($fields, 'about'),
+            about: $freeText['about'],
             education: $this->stringField($fields, 'education'),
             desiredPath: $this->stringField($fields, 'desired_path'),
             educationEntries: $this->arrayField($fields, 'education_entries'),
@@ -91,7 +97,7 @@ class AnalyzeApplicantCvWithAi
             detectedNames: $detectedNames,
             identityGuard: $guard,
             autoApplyBlocked: $blocked,
-            workResidenceNote: $this->stringField($fields, 'work_residence_note'),
+            workResidenceNote: $freeText['work_residence_note'],
             meta: [
                 'ai_status' => 'ran',
                 'ai_model' => $model,

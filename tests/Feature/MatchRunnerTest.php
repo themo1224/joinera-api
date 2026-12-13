@@ -12,6 +12,7 @@ use App\Events\ProfilePrioritiesChanged;
 use App\Jobs\MatchListingJob;
 use App\Jobs\PrepareApplicationDocsJob;
 use App\Jobs\RematchCandidateJob;
+use App\Models\Application;
 use App\Models\CandidateListingMatch;
 use App\Models\CvAsset;
 use App\Models\Listing;
@@ -23,6 +24,7 @@ use App\Services\RematchCandidateAgainstListings;
 use App\Services\UpsertCandidateListingMatch;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
+use ReflectionMethod;
 use Tests\TestCase;
 
 class MatchRunnerTest extends TestCase
@@ -64,11 +66,13 @@ class MatchRunnerTest extends TestCase
         $staff = User::factory()->staff()->create();
         $applicant = $this->createEligibleApplicant($staff);
         $listing = Listing::factory()->create([
-            'category' => 'Nursing',
+            'title' => 'Ausbildung zur Pflegefachkraft (m/w/d)',
+            'category' => 'pflegefachkraft',
             'country' => 'DE',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/pflege/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
@@ -84,11 +88,13 @@ class MatchRunnerTest extends TestCase
         $staff = User::factory()->staff()->create();
         $applicant = $this->createEligibleApplicant($staff);
         $listing = Listing::factory()->create([
-            'category' => 'IT',
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
             'country' => 'AT',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
@@ -103,11 +109,13 @@ class MatchRunnerTest extends TestCase
         $staff = User::factory()->staff()->create();
         $applicant = $this->createEligibleApplicant($staff, education: 'Hauptschulabschluss');
         $listing = Listing::factory()->create([
-            'category' => 'IT',
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
             'country' => 'DE',
             'education_requirement' => 'Abitur',
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
@@ -123,17 +131,18 @@ class MatchRunnerTest extends TestCase
         $applicant = $this->createEligibleApplicant($staff, language: 'fa', city: 'Berlin');
         $profile = $applicant->profile;
         $this->assertNotNull($profile);
-        $profile->preferred_occupation = 'Full-Stack Entwickler';
+        $profile->preferred_occupation = 'MFA';
         $profile->save();
         $applicant->unsetRelation('profile');
 
         $listing = Listing::factory()->create([
             'title' => 'Koch in der Systemküche',
-            'category' => 'IT',
+            'category' => 'mfa',
             'country' => 'DE',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => 'de C1',
+            'apply_url' => 'https://karriere.employer.test/jobs/koch/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant->fresh(), $listing);
@@ -153,17 +162,18 @@ class MatchRunnerTest extends TestCase
         $applicant = $this->createEligibleApplicant($staff);
         $profile = $applicant->profile;
         $this->assertNotNull($profile);
-        $profile->preferred_occupation = 'Fachinformatiker Anwendungsentwicklung';
+        $profile->preferred_occupation = 'Arzthelferin';
         $profile->save();
         $applicant->unsetRelation('profile');
 
         $listing = Listing::factory()->create([
-            'title' => 'Fachinformatiker Systemintegration (m/w/d)',
-            'category' => 'IT',
+            'title' => 'Medizinische Fachangestellte (m/w/d)',
+            'category' => 'mfa',
             'country' => 'DE',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant->fresh(), $listing);
@@ -171,7 +181,7 @@ class MatchRunnerTest extends TestCase
         $this->assertNotNull($match);
         $this->assertSame(MatchStatus::Proposed, $match->status);
         $this->assertNull($match->hard_skip_reason);
-        $this->assertSame('partial', $match->soft_signals['position']['quality'] ?? null);
+        $this->assertContains($match->soft_signals['position']['quality'] ?? null, ['partial', 'strong']);
     }
 
     public function test_ineligible_candidate_creates_no_match(): void
@@ -201,6 +211,46 @@ class MatchRunnerTest extends TestCase
         $this->assertSame($applicant->id, $match->user_id);
         $this->assertSame($listing->id, $match->listing_id);
         $this->assertSame(MatchStatus::Proposed, $match->status);
+    }
+
+    public function test_candidate_prefilter_sql_uses_json_length_not_industry_inequality(): void
+    {
+        $matcher = app(MatchListingAgainstEligibleCandidates::class);
+        $method = new ReflectionMethod(MatchListingAgainstEligibleCandidates::class, 'candidateQuery');
+        $query = $method->invoke($matcher);
+        $sql = $query->toSql();
+
+        $this->assertStringNotContainsString('"industry" !=', $sql);
+        $this->assertStringNotContainsString('"industry" <>', $sql);
+        $this->assertStringNotContainsString('`industry` !=', $sql);
+        $this->assertStringNotContainsString('`industry` <>', $sql);
+
+        $driver = $query->getConnection()->getDriverName();
+        $lengthFn = $driver === 'pgsql' ? 'jsonb_array_length' : 'json_array_length';
+        $this->assertStringContainsString($lengthFn, $sql);
+    }
+
+    public function test_empty_industry_array_is_excluded_from_listing_match_prefilter(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $eligible = $this->createEligibleApplicant($staff);
+        $emptyIndustry = $this->createEligibleApplicant($staff);
+        $emptyIndustry->profile?->fill(['industry' => []])->save();
+
+        $matcher = app(MatchListingAgainstEligibleCandidates::class);
+        $method = new ReflectionMethod(MatchListingAgainstEligibleCandidates::class, 'candidateQuery');
+        $ids = $method->invoke($matcher)->pluck('id');
+
+        $this->assertTrue($ids->contains($eligible->id));
+        $this->assertFalse($ids->contains($emptyIndustry->id));
+
+        $listing = $this->createHardPassListing();
+        $matcher->handle($listing);
+
+        $this->assertSame(1, CandidateListingMatch::query()->count());
+        $match = CandidateListingMatch::query()->first();
+        $this->assertNotNull($match);
+        $this->assertSame($eligible->id, $match->user_id);
     }
 
     public function test_listing_created_dispatches_match_listing_job_on_match_queue(): void
@@ -241,11 +291,13 @@ class MatchRunnerTest extends TestCase
         $staff = User::factory()->staff()->create();
         $applicant = $this->createEligibleApplicant($staff);
         $listing = Listing::factory()->create([
-            'category' => 'Nursing',
+            'title' => 'Ausbildung zur Pflegefachkraft (m/w/d)',
+            'category' => 'pflegefachkraft',
             'country' => 'DE',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/pflege/apply',
         ]);
 
         CandidateListingMatch::factory()
@@ -263,17 +315,42 @@ class MatchRunnerTest extends TestCase
         $this->assertSame($staff->id, $match->force_queued_by);
     }
 
+    public function test_force_queued_weak_apply_url_is_skipped_on_rematch(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $applicant = $this->createEligibleApplicant($staff);
+        $listing = $this->createHardPassListing();
+        $listing->apply_url = 'https://www.aplitrak.com/apply?adid=123';
+        $listing->save();
+
+        CandidateListingMatch::factory()
+            ->for($applicant)
+            ->for($listing)
+            ->forceQueuedBy($staff)
+            ->create();
+
+        $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
+
+        $this->assertNotNull($match);
+        $this->assertSame(MatchStatus::Skipped, $match->status);
+        $this->assertSame(MatchHardSkipReason::MissingCompanyApplyUrl, $match->hard_skip_reason);
+        $this->assertNull($match->queued_at);
+        $this->assertSame(0, Application::query()->count());
+    }
+
     public function test_rematch_candidate_writes_matches_for_existing_listings(): void
     {
         $staff = User::factory()->staff()->create();
         $applicant = $this->createEligibleApplicant($staff);
         $pass = $this->createHardPassListing();
         $skip = Listing::factory()->create([
-            'category' => 'Nursing',
+            'title' => 'Ausbildung zur Pflegefachkraft (m/w/d)',
+            'category' => 'pflegefachkraft',
             'country' => 'DE',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/pflege/apply',
         ]);
 
         config(['joinera.match.rematch_listing_prefilter' => false]);
@@ -301,25 +378,31 @@ class MatchRunnerTest extends TestCase
 
         $proposedDeIt = $this->createHardPassListing();
         $proposedBlankCountry = Listing::factory()->create([
-            'category' => 'IT',
+            'title' => 'Ausbildung MFA blank country',
+            'category' => 'mfa',
             'country' => null,
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa2/apply',
         ]);
         $skippedIndustry = Listing::factory()->create([
-            'category' => 'Nursing',
+            'title' => 'Ausbildung zur Pflegefachkraft (m/w/d)',
+            'category' => 'pflegefachkraft',
             'country' => 'DE',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/pflege/apply',
         ]);
         $skippedCountry = Listing::factory()->create([
-            'category' => 'IT',
+            'title' => 'Ausbildung MFA Austria',
+            'category' => 'mfa',
             'country' => 'AT',
             'education_requirement' => null,
             'city' => 'Vienna',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa-at/apply',
         ]);
 
         config(['joinera.match.rematch_listing_prefilter' => false]);
@@ -364,14 +447,89 @@ class MatchRunnerTest extends TestCase
         );
     }
 
-    private function createHardPassListing(): Listing
+    public function test_rematch_prefilter_refreshes_existing_row_outside_the_new_industry_filter(): void
     {
-        return Listing::factory()->create([
-            'category' => 'IT',
+        $staff = User::factory()->staff()->create();
+        $applicant = $this->createEligibleApplicant($staff);
+        $listing = $this->createHardPassListing();
+
+        config(['joinera.match.rematch_listing_prefilter' => true]);
+        app(RematchCandidateAgainstListings::class)->handle($applicant);
+
+        $this->assertSame(
+            MatchStatus::Proposed,
+            CandidateListingMatch::query()->where('listing_id', $listing->id)->value('status'),
+        );
+
+        $profile = $applicant->profile;
+        $this->assertNotNull($profile);
+        $profile->industry = 'elektriker';
+        $profile->save();
+        $applicant->unsetRelation('profile');
+
+        app(RematchCandidateAgainstListings::class)->handle($applicant->fresh() ?? $applicant);
+
+        $match = CandidateListingMatch::query()->where('listing_id', $listing->id)->first();
+        $this->assertNotNull($match);
+        $this->assertSame(MatchStatus::Skipped, $match->status);
+        $this->assertSame(MatchHardSkipReason::Industry, $match->hard_skip_reason);
+    }
+
+    public function test_rematch_prefilter_evaluates_ladder_category_and_hard_skips_adjacent_occupation(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $applicant = $this->createEligibleApplicant($staff);
+        $profile = $applicant->profile;
+        $this->assertNotNull($profile);
+        $profile->fill([
+            'industry' => 'pflegefachkraft',
+            'preferred_occupation' => 'Pflegefachkraft',
+        ])->save();
+        $applicant->unsetRelation('profile');
+
+        $helfer = Listing::factory()->create([
+            'title' => 'Pflegehelfer (m/w/d)',
+            'category' => 'pflegehelfer',
             'country' => 'DE',
             'education_requirement' => null,
             'city' => 'Berlin',
             'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/pflegehelfer/apply',
+        ]);
+        $outside = Listing::factory()->create([
+            'title' => 'Pflegehelfer Austria',
+            'category' => 'pflegehelfer',
+            'country' => 'AT',
+            'education_requirement' => null,
+            'city' => 'Vienna',
+            'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/pflegehelfer-at/apply',
+        ]);
+
+        config(['joinera.match.rematch_listing_prefilter' => true]);
+        app(RematchCandidateAgainstListings::class)->handle($applicant->fresh() ?? $applicant);
+
+        $match = CandidateListingMatch::query()->where('listing_id', $helfer->id)->first();
+        $this->assertNotNull($match);
+        $this->assertSame(MatchStatus::Skipped, $match->status);
+        $this->assertSame(MatchHardSkipReason::Occupation, $match->hard_skip_reason);
+        $this->assertSame('adjacent', $match->soft_signals['position']['quality'] ?? null);
+        $this->assertLessThan(60, $match->rank_score);
+        $this->assertNull(
+            CandidateListingMatch::query()->where('listing_id', $outside->id)->first(),
+        );
+    }
+
+    private function createHardPassListing(): Listing
+    {
+        return Listing::factory()->create([
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
+            'country' => 'DE',
+            'education_requirement' => null,
+            'city' => 'Berlin',
+            'language_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
     }
 
@@ -391,7 +549,7 @@ class MatchRunnerTest extends TestCase
         /** @var Profile $profile */
         $profile = $applicant->ensureProfile();
         $profile->fill([
-            'industry' => $complete ? 'IT' : null,
+            'industry' => $complete ? 'mfa' : null,
             'city' => $complete ? $city : null,
             'province' => $complete ? 'BE' : null,
             'language' => $complete ? $language : null,

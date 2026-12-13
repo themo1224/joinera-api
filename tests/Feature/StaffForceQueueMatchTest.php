@@ -14,6 +14,7 @@ use App\Models\Profile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class StaffForceQueueMatchTest extends TestCase
@@ -41,7 +42,7 @@ class StaffForceQueueMatchTest extends TestCase
         $match = CandidateListingMatch::factory()
             ->for($candidate)
             ->for($listing)
-            ->hardSkip(MatchHardSkipReason::Industry)
+            ->hardSkip(MatchHardSkipReason::NotGermany)
             ->withSoftSignals([
                 'position' => [
                     'mismatch' => true,
@@ -52,11 +53,12 @@ class StaffForceQueueMatchTest extends TestCase
             ->create();
 
         $response = $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertOk()
             ->assertJsonPath('match.status', 'queued')
             ->assertJsonPath('match.hardSkipReason', null)
             ->assertJsonPath('match.forceQueuedBy', $staff->id)
+            ->assertJsonPath('match.forceQueuedFromHardSkipReason', 'not_germany')
             ->assertJsonPath('match.softSignals.position.reason', 'title_no_overlap')
             ->assertJsonPath('match.listingSource', 'ausbildung.de')
             ->assertJsonPath('application.status', 'queued')
@@ -67,9 +69,12 @@ class StaffForceQueueMatchTest extends TestCase
         $match->refresh();
         $this->assertSame(MatchStatus::Queued, $match->status);
         $this->assertNull($match->hard_skip_reason);
+        $this->assertSame(MatchHardSkipReason::NotGermany, $match->force_queued_from_hard_skip_reason);
         $this->assertSame($staff->id, $match->force_queued_by);
         $this->assertNotNull($match->force_queued_at);
+        $this->assertSame('Staff override for testing', $match->force_queue_reason);
         $this->assertNotNull($match->queued_at);
+        $this->assertSame('Staff override for testing', $response->json('match.forceQueueReason'));
         $this->assertSame(
             'title_no_overlap',
             $match->soft_signals['position']['reason'] ?? null,
@@ -84,7 +89,7 @@ class StaffForceQueueMatchTest extends TestCase
         $this->assertSame($application->id, $response->json('application.id'));
     }
 
-    public function test_force_queue_bypasses_path_type_skip(): void
+    public function test_staff_can_force_queue_path_type_skip(): void
     {
         $staff = User::factory()->staff()->create();
         $candidate = User::factory()->create();
@@ -105,13 +110,93 @@ class StaffForceQueueMatchTest extends TestCase
             ->create();
 
         $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertOk()
             ->assertJsonPath('match.status', 'queued')
             ->assertJsonPath('match.hardSkipReason', null)
+            ->assertJsonPath('match.forceQueuedFromHardSkipReason', 'path_type')
             ->assertJsonPath('application.status', 'queued');
 
         $this->assertSame(MatchStatus::Queued, $match->fresh()->status);
+        $this->assertSame(1, Application::query()->count());
+    }
+
+    /**
+     * @return array<string, array{0: MatchHardSkipReason}>
+     */
+    public static function criticalHardSkipProvider(): array
+    {
+        return [
+            'off_path' => [MatchHardSkipReason::OffPath],
+            'industry' => [MatchHardSkipReason::Industry],
+            'education' => [MatchHardSkipReason::Education],
+            'occupation' => [MatchHardSkipReason::Occupation],
+        ];
+    }
+
+    #[DataProvider('criticalHardSkipProvider')]
+    public function test_staff_cannot_force_queue_critical_hard_skips(MatchHardSkipReason $reason): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('ausbildung.de')->create([
+            'title' => 'IT Ausbildung',
+            'category' => 'IT',
+            'apply_url' => 'https://karriere.employer.test/jobs/it/apply',
+        ]);
+
+        $match = CandidateListingMatch::factory()
+            ->for($candidate)
+            ->for($listing)
+            ->hardSkip($reason)
+            ->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
+            ->assertForbidden()
+            ->assertJsonPath('code', 'force_queue_hard_skip_blocked')
+            ->assertJsonPath('hardSkipReason', $reason->value);
+
+        $match->refresh();
+        $this->assertSame(MatchStatus::Skipped, $match->status);
+        $this->assertSame($reason, $match->hard_skip_reason);
+        $this->assertNull($match->force_queued_at);
+        $this->assertSame(0, Application::query()->count());
+    }
+
+    #[DataProvider('criticalHardSkipProvider')]
+    public function test_admin_can_force_queue_critical_hard_skips_with_audit(MatchHardSkipReason $reason): void
+    {
+        $admin = User::factory()->admin()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('ausbildung.de')->create([
+            'title' => 'IT Ausbildung',
+            'category' => 'IT',
+            'apply_url' => 'https://karriere.employer.test/jobs/it/apply',
+        ]);
+
+        $match = CandidateListingMatch::factory()
+            ->for($candidate)
+            ->for($listing)
+            ->hardSkip($reason)
+            ->create();
+
+        $this->actingAs($admin, 'sanctum')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Admin override approved'])
+            ->assertOk()
+            ->assertJsonPath('match.status', 'queued')
+            ->assertJsonPath('match.hardSkipReason', null)
+            ->assertJsonPath('match.forceQueuedBy', $admin->id)
+            ->assertJsonPath('match.forceQueuedFromHardSkipReason', $reason->value)
+            ->assertJsonPath('match.forceQueueReason', 'Admin override approved')
+            ->assertJsonPath('application.status', 'queued');
+
+        $match->refresh();
+        $this->assertSame(MatchStatus::Queued, $match->status);
+        $this->assertNull($match->hard_skip_reason);
+        $this->assertSame($reason, $match->force_queued_from_hard_skip_reason);
+        $this->assertSame($admin->id, $match->force_queued_by);
+        $this->assertSame('Admin override approved', $match->force_queue_reason);
         $this->assertSame(1, Application::query()->count());
     }
 
@@ -128,11 +213,11 @@ class StaffForceQueueMatchTest extends TestCase
             ->create();
 
         $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertOk();
 
         $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertStatus(409)
             ->assertJsonPath('code', 'match_not_skipped');
 
@@ -156,7 +241,7 @@ class StaffForceQueueMatchTest extends TestCase
             ->create();
 
         $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertStatus(409)
             ->assertJsonPath('code', 'match_not_skipped');
 
@@ -173,7 +258,7 @@ class StaffForceQueueMatchTest extends TestCase
             ->create();
 
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertForbidden()
             ->assertJsonPath('code', 'forbidden');
     }
@@ -182,7 +267,7 @@ class StaffForceQueueMatchTest extends TestCase
     {
         $match = CandidateListingMatch::factory()->hardSkip()->create();
 
-        $this->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+        $this->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertUnauthorized()
             ->assertJsonPath('code', 'invalid_credentials');
     }
@@ -192,7 +277,7 @@ class StaffForceQueueMatchTest extends TestCase
         $staff = User::factory()->staff()->create();
 
         $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/999999/force-queue')
+            ->postJson('/api/v1/matches/999999/force-queue', ['reason' => 'Staff override for testing'])
             ->assertNotFound();
     }
 
@@ -202,13 +287,14 @@ class StaffForceQueueMatchTest extends TestCase
         $candidate = User::factory()->create();
         $match = CandidateListingMatch::factory()
             ->for($candidate)
-            ->hardSkip(MatchHardSkipReason::Education)
+            ->hardSkip(MatchHardSkipReason::PathType)
             ->create();
 
         $this->actingAs($admin, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertOk()
             ->assertJsonPath('match.forceQueuedBy', $admin->id)
+            ->assertJsonPath('match.forceQueuedFromHardSkipReason', 'path_type')
             ->assertJsonPath('application.status', 'queued');
     }
 
@@ -228,9 +314,9 @@ class StaffForceQueueMatchTest extends TestCase
             ->create();
 
         $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertStatus(422)
-            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('code', 'board_only_apply_url')
             ->assertJsonPath('message', 'Only matches with an off-board company apply URL can be queued.');
     }
 
@@ -250,9 +336,29 @@ class StaffForceQueueMatchTest extends TestCase
             ->create();
 
         $this->actingAs($staff, 'sanctum')
-            ->postJson('/api/v1/matches/'.$match->id.'/force-queue')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => 'Staff override for testing'])
             ->assertStatus(422)
-            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('code', 'homepage_only_apply_url')
             ->assertJsonPath('message', 'Only matches with a direct company apply page can be queued - homepage-only links are not enough.');
+    }
+
+    public function test_force_queue_requires_reason(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('ausbildung.de')->create([
+            'title' => 'Ausbildung MFA',
+            'category' => 'mfa',
+        ]);
+        $match = CandidateListingMatch::factory()
+            ->for($candidate)
+            ->for($listing)
+            ->hardSkip(MatchHardSkipReason::PathType)
+            ->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/'.$match->id.'/force-queue', ['reason' => '  '])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'force_queue_reason_required');
     }
 }

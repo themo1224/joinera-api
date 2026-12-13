@@ -66,6 +66,17 @@ class EvaluateMatchSoftSignalsTest extends TestCase
         $this->assertSame('family_match', $result['soft_signals']['industry']['fit']);
     }
 
+    public function test_whitespace_occupation_skips_position_signal(): void
+    {
+        $result = $this->evaluate(
+            $this->profile(occupation: '   ', industry: 'IT'),
+            SoftRuleListings::make('titleFullStack'),
+        );
+
+        $this->assertFalse($result['has_soft_mismatch']);
+        $this->assertArrayNotHasKey('position', $result['soft_signals'] ?? []);
+    }
+
     public function test_language_ignored_but_city_emits_location_signal(): void
     {
         $profile = Profile::make([

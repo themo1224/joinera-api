@@ -24,19 +24,21 @@ class ReskipOccupationMismatchMatchesTest extends TestCase
     public function test_command_reskips_proposed_occupation_none_matches(): void
     {
         $staff = User::factory()->staff()->create();
-        $applicant = $this->createEligibleApplicant($staff, preferredOccupation: 'Full-Stack Entwickler');
+        $applicant = $this->createEligibleApplicant($staff, preferredOccupation: 'MFA');
 
         $badListing = Listing::factory()->create([
             'title' => 'Koch in der Systemküche',
-            'category' => 'IT',
+            'category' => 'mfa',
             'country' => 'DE',
             'education_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/koch/apply',
         ]);
         $goodListing = Listing::factory()->create([
-            'title' => 'Full-Stack Entwickler (m/w/d)',
-            'category' => 'IT',
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
             'country' => 'DE',
             'education_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         $bad = CandidateListingMatch::factory()
@@ -47,7 +49,7 @@ class ReskipOccupationMismatchMatchesTest extends TestCase
                 'position' => [
                     'mismatch' => true,
                     'quality' => 'none',
-                    'preferred_occupation' => 'full-stack entwickler',
+                    'preferred_occupation' => 'mfa',
                     'reason' => 'title_no_overlap',
                 ],
             ])
@@ -61,7 +63,7 @@ class ReskipOccupationMismatchMatchesTest extends TestCase
                 'position' => [
                     'mismatch' => false,
                     'quality' => 'strong',
-                    'preferred_occupation' => 'full-stack entwickler',
+                    'preferred_occupation' => 'mfa',
                     'reason' => 'title_strong_match',
                 ],
             ])
@@ -88,7 +90,7 @@ class ReskipOccupationMismatchMatchesTest extends TestCase
         /** @var Profile $profile */
         $profile = $applicant->ensureProfile();
         $profile->fill([
-            'industry' => 'IT',
+            'industry' => 'mfa',
             'city' => 'Berlin',
             'province' => 'BE',
             'language' => 'de',

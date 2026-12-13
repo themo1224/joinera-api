@@ -13,15 +13,24 @@ use App\Models\Listing;
 use App\Models\MailboxIdentity;
 use App\Models\Profile;
 use App\Models\User;
+use App\Jobs\PrepareApplicationDocsJob;
 use App\Services\ApproveReviewMatch;
 use App\Services\MarkMatchNotAFit;
 use App\Services\UpsertCandidateListingMatch;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class MatchFiltersPo7Test extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Queue::fake([PrepareApplicationDocsJob::class]);
+    }
 
     public function test_dual_bachelor_skipped_for_ausbildung_only_profile(): void
     {
@@ -29,10 +38,11 @@ class MatchFiltersPo7Test extends TestCase
         $applicant = $this->eligibleApplicant($staff, pathTypes: ['ausbildung']);
         $listing = Listing::factory()->create([
             'kind' => ListingKind::Ausbildung,
-            'title' => 'Duales Studium Online Marketing Bachelor',
-            'category' => 'IT',
+            'title' => 'Duales Studium MFA Bachelor',
+            'category' => 'mfa',
             'country' => 'DE',
             'education_requirement' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/dual/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
@@ -48,9 +58,10 @@ class MatchFiltersPo7Test extends TestCase
         $applicant = $this->eligibleApplicant($staff, pathTypes: ['ausbildung', 'job'], keywords: ['marketing']);
         $listing = Listing::factory()->create([
             'kind' => ListingKind::Ausbildung,
-            'title' => 'Ausbildung Fachinformatiker Marketing',
-            'category' => 'IT',
+            'title' => 'Ausbildung MFA Marketing',
+            'category' => 'mfa',
             'country' => 'DE',
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
@@ -60,22 +71,24 @@ class MatchFiltersPo7Test extends TestCase
         $this->assertSame(MatchHardSkipReason::ExclusionKeyword, $match->hard_skip_reason);
     }
 
-    public function test_null_category_goes_to_review_when_industries_set(): void
+    public function test_null_category_on_path_title_infers_and_proposes(): void
     {
         $staff = User::factory()->staff()->create();
         $applicant = $this->eligibleApplicant($staff, pathTypes: ['job', 'ausbildung']);
         $listing = Listing::factory()->create([
             'kind' => ListingKind::Job,
-            'title' => 'Softwareentwickler',
+            'title' => 'Ausbildung MFA (m/w/d)',
             'category' => null,
             'country' => 'DE',
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
 
         $this->assertNotNull($match);
-        $this->assertSame(MatchStatus::Review, $match->status);
+        $this->assertSame(MatchStatus::Proposed, $match->status);
         $this->assertNull($match->hard_skip_reason);
+        $this->assertSame('mfa', $listing->fresh()?->category);
     }
 
     public function test_queue_selected_rejects_review_matches(): void
@@ -84,15 +97,21 @@ class MatchFiltersPo7Test extends TestCase
         $applicant = $this->eligibleApplicant($staff, pathTypes: ['job']);
         $listing = Listing::factory()->forSource('azubiyo')->create([
             'kind' => ListingKind::Job,
-            'title' => 'Developer',
-            'category' => null,
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
             'country' => 'DE',
             'apply_url' => 'https://karriere.firma.example.test/apply',
             'url' => 'https://www.azubiyo.de/stellen/x',
         ]);
 
-        $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
-        $this->assertSame(MatchStatus::Review, $match?->status);
+        $match = CandidateListingMatch::factory()
+            ->for($applicant)
+            ->for($listing)
+            ->create([
+                'status' => MatchStatus::Review,
+                'hard_skip_reason' => null,
+                'rank_score' => 80,
+            ]);
 
         $this->actingAs($staff, 'sanctum')
             ->postJson('/api/v1/matches/queue-selected', [
@@ -109,15 +128,22 @@ class MatchFiltersPo7Test extends TestCase
         $applicant = $this->eligibleApplicant($staff, pathTypes: ['job']);
         $listing = Listing::factory()->forSource('azubiyo')->create([
             'kind' => ListingKind::Job,
-            'title' => 'Developer',
-            'category' => null,
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
             'country' => 'DE',
             'apply_url' => 'https://karriere.firma.example.test/apply',
             'url' => 'https://www.azubiyo.de/stellen/y',
         ]);
 
-        $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
-        $this->assertSame(MatchStatus::Review, $match?->status);
+        $match = CandidateListingMatch::factory()
+            ->for($applicant)
+            ->for($listing)
+            ->create([
+                'status' => MatchStatus::Review,
+                'hard_skip_reason' => null,
+                'rank_score' => 80,
+            ]);
+        $this->assertSame(MatchStatus::Review, $match->status);
 
         $this->actingAs($staff, 'sanctum')
             ->postJson('/api/v1/matches/'.$match->id.'/approve-review')
@@ -140,9 +166,10 @@ class MatchFiltersPo7Test extends TestCase
         $applicant = $this->eligibleApplicant($staff, pathTypes: ['job', 'ausbildung']);
         $listing = Listing::factory()->create([
             'kind' => ListingKind::Job,
-            'title' => 'Backend Engineer',
-            'category' => 'IT',
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
             'country' => 'DE',
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         $match = app(UpsertCandidateListingMatch::class)->handle($applicant, $listing);
@@ -205,7 +232,7 @@ class MatchFiltersPo7Test extends TestCase
         /** @var Profile $profile */
         $profile = $applicant->ensureProfile();
         $profile->fill([
-            'industry' => 'IT',
+            'industry' => 'mfa',
             'city' => 'Berlin',
             'province' => 'BE',
             'language' => 'de',

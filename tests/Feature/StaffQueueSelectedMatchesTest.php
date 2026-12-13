@@ -36,14 +36,17 @@ class StaffQueueSelectedMatchesTest extends TestCase
         $staff = User::factory()->staff()->create();
         $candidate = User::factory()->create(['name' => 'Pick Candidate']);
         $listing = Listing::factory()->forSource('azubiyo')->create([
-            'title' => 'Proposed Job',
+            'title' => 'Ausbildung MFA Proposed',
+            'category' => 'mfa',
             'city' => 'Berlin',
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa/apply',
         ]);
 
         CandidateListingMatch::factory()
             ->for($candidate)
             ->for($listing)
             ->proposed()
+            ->state(['rank_score' => 80])
             ->withSoftSignals([
                 'position' => [
                     'mismatch' => true,
@@ -60,7 +63,7 @@ class StaffQueueSelectedMatchesTest extends TestCase
             ->assertOk()
             ->assertJsonPath('total', 1)
             ->assertJsonPath('matches.0.status', 'proposed')
-            ->assertJsonPath('matches.0.listingTitle', 'Proposed Job')
+            ->assertJsonPath('matches.0.listingTitle', 'Ausbildung MFA Proposed')
             ->assertJsonPath('matches.0.softSignals.position.reason', 'title_no_overlap')
             ->assertJsonPath('applyCap.cap', 10)
             ->assertJsonPath('applyCap.remaining', 10)
@@ -71,8 +74,14 @@ class StaffQueueSelectedMatchesTest extends TestCase
     {
         $staff = User::factory()->staff()->create();
         $candidate = User::factory()->create();
-        $listingA = Listing::factory()->forSource('azubiyo')->create(['title' => 'A']);
-        $listingB = Listing::factory()->forSource('stepstone')->create(['title' => 'B']);
+        $listingA = Listing::factory()->forSource('azubiyo')->create([
+            'title' => 'Ausbildung MFA A',
+            'category' => 'mfa',
+        ]);
+        $listingB = Listing::factory()->forSource('stepstone')->create([
+            'title' => 'Ausbildung MFA B',
+            'category' => 'mfa',
+        ]);
 
         $matchA = CandidateListingMatch::factory()->for($candidate)->for($listingA)->proposed()->create();
         $matchB = CandidateListingMatch::factory()->for($candidate)->for($listingB)->proposed()->create();
@@ -148,7 +157,8 @@ class StaffQueueSelectedMatchesTest extends TestCase
 
         $listing = Listing::factory()->forSource('azubiyo')->create([
             'kind' => ListingKind::Ausbildung,
-            'title' => 'Duales Studium BWL (B.A.)',
+            'title' => 'Duales Studium MFA (B.A.)',
+            'category' => 'mfa',
             'apply_url' => 'https://karriere.employer.test/jobs/dual/apply',
         ]);
         $match = CandidateListingMatch::factory()->for($candidate)->for($listing)->proposed()->create();
@@ -160,6 +170,58 @@ class StaffQueueSelectedMatchesTest extends TestCase
             ])
             ->assertStatus(409)
             ->assertJsonPath('code', 'path_type_not_allowed');
+
+        $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);
+        $this->assertSame(0, Application::query()->count());
+    }
+
+    public function test_queue_selected_rejects_off_path_listing(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        $listing = Listing::factory()->forSource('azubiyo')->create([
+            'title' => 'Ausbildung zum Straßenbauer (m/w/d)',
+            'category' => null,
+            'apply_url' => 'https://karriere.employer.test/jobs/strasse/apply',
+        ]);
+        $match = CandidateListingMatch::factory()->for($candidate)->for($listing)->proposed()->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/queue-selected', [
+                'userId' => $candidate->id,
+                'matchIds' => [$match->id],
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'listing_off_path');
+
+        $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);
+        $this->assertSame(0, Application::query()->count());
+    }
+
+    public function test_queue_selected_rejects_disallowed_province(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+        Profile::factory()->for($candidate)->create([
+            'province' => ['BE'],
+        ]);
+
+        $listing = Listing::factory()->forSource('azubiyo')->create([
+            'kind' => ListingKind::Ausbildung,
+            'title' => 'Ausbildung MFA (m/w/d)',
+            'category' => 'mfa',
+            'city' => '80331 München',
+            'apply_url' => 'https://karriere.employer.test/jobs/mfa-by/apply',
+        ]);
+        $match = CandidateListingMatch::factory()->for($candidate)->for($listing)->proposed()->create();
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/matches/queue-selected', [
+                'userId' => $candidate->id,
+                'matchIds' => [$match->id],
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'province_not_allowed');
 
         $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);
         $this->assertSame(0, Application::query()->count());
@@ -181,7 +243,7 @@ class StaffQueueSelectedMatchesTest extends TestCase
                 'matchIds' => [$match->id],
             ])
             ->assertStatus(422)
-            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('code', 'board_only_apply_url')
             ->assertJsonPath('message', 'Only matches with an off-board company apply URL can be queued.');
 
         $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);
@@ -204,7 +266,7 @@ class StaffQueueSelectedMatchesTest extends TestCase
                 'matchIds' => [$match->id],
             ])
             ->assertStatus(422)
-            ->assertJsonPath('code', 'missing_company_apply_url')
+            ->assertJsonPath('code', 'homepage_only_apply_url')
             ->assertJsonPath('message', 'Only matches with a direct company apply page can be queued - homepage-only links are not enough.');
 
         $this->assertSame(MatchStatus::Proposed, $match->fresh()->status);

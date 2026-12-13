@@ -49,12 +49,13 @@ class UpsertCandidateListingMatch
         $stickyNotAFit = $existing !== null
             && $existing->status === MatchStatus::Skipped
             && $existing->hard_skip_reason === MatchHardSkipReason::NotAFit;
+        $applyUrlBlocked = $hard['hard_skip_reason'] === MatchHardSkipReason::MissingCompanyApplyUrl;
 
         if ($stickyNotAFit) {
             $status = MatchStatus::Skipped;
             $hardSkipReason = MatchHardSkipReason::NotAFit;
             $queuedAt = null;
-        } elseif ($forceQueued || ($alreadyQueued && $hard['eligible'])) {
+        } elseif (! $applyUrlBlocked && ($forceQueued || ($alreadyQueued && $hard['eligible']))) {
             $status = MatchStatus::Queued;
             $hardSkipReason = null;
             $queuedAt = $existing->queued_at ?? now();
@@ -81,6 +82,8 @@ class UpsertCandidateListingMatch
                 'queued_at' => $queuedAt,
                 'force_queued_by' => $existing?->force_queued_by,
                 'force_queued_at' => $existing?->force_queued_at,
+                'force_queue_reason' => $existing?->force_queue_reason,
+                'force_queued_from_hard_skip_reason' => $existing?->force_queued_from_hard_skip_reason,
             ],
         );
 

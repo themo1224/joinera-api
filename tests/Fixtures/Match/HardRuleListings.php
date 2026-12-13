@@ -8,45 +8,59 @@ use InvalidArgumentException;
 final class HardRuleListings
 {
     /**
-     * @return array<string, array{category: ?string, country: ?string, education_requirement: ?string}>
+     * @return array<string, array{category: ?string, country: ?string, education_requirement: ?string, title: string}>
      */
     private static function definitions(): array
     {
         return [
             'passAll' => [
-                'category' => 'IT',
+                'category' => 'mfa',
                 'country' => 'DE',
                 'education_requirement' => null,
+                'title' => 'Ausbildung MFA (m/w/d)',
             ],
             'industryMismatch' => [
-                'category' => 'Nursing',
+                'category' => 'pflegefachkraft',
                 'country' => 'DE',
                 'education_requirement' => null,
+                'title' => 'Ausbildung zur Pflegefachkraft (m/w/d)',
             ],
             'categoryUnknown' => [
                 'category' => null,
                 'country' => 'DE',
                 'education_requirement' => null,
+                // On-path title so off_path passes; blank category still OK for industry.
+                'title' => 'Ausbildung MFA (m/w/d)',
             ],
             'notGermany' => [
-                'category' => 'IT',
+                'category' => 'mfa',
                 'country' => 'AT',
                 'education_requirement' => null,
+                'title' => 'Ausbildung MFA (m/w/d)',
             ],
             'requiresAbitur' => [
-                'category' => 'IT',
+                'category' => 'mfa',
                 'country' => 'DE',
                 'education_requirement' => 'Abitur',
+                'title' => 'Ausbildung MFA (m/w/d)',
             ],
             'requiresHauptschule' => [
-                'category' => 'IT',
+                'category' => 'mfa',
                 'country' => 'DE',
                 'education_requirement' => 'Hauptschulabschluss',
+                'title' => 'Ausbildung MFA (m/w/d)',
             ],
             'noEducationReq' => [
-                'category' => 'IT',
+                'category' => 'mfa',
                 'country' => 'DE',
                 'education_requirement' => null,
+                'title' => 'Ausbildung MFA (m/w/d)',
+            ],
+            'offPath' => [
+                'category' => null,
+                'country' => 'DE',
+                'education_requirement' => null,
+                'title' => 'Ausbildung zum Straßenbauer (m/w/d)',
             ],
         ];
     }
@@ -66,7 +80,7 @@ final class HardRuleListings
             'external_id' => 'hard-rule-'.$key,
             'fingerprint' => hash('sha256', 'fixture|hard-rule-'.$key),
             'kind' => 'job',
-            'title' => 'Hard rule fixture '.$key,
+            'title' => $attrs['title'],
             'company' => 'Fixture GmbH',
             'city' => 'Berlin',
             'url' => 'https://jobs.joinera.test/fixture/'.$key,

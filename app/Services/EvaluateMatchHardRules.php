@@ -9,6 +9,8 @@ use App\Support\ApplyUrlPreference;
 use App\Support\DetectListingPathType;
 use App\Support\EducationRequirement;
 use App\Support\IndustryTaxonomy;
+use App\Support\ListingLocation;
+use App\Support\OccupationGoalMatch;
 use App\Support\PositionTitleMatch;
 
 class EvaluateMatchHardRules
@@ -16,6 +18,7 @@ class EvaluateMatchHardRules
     public function __construct(
         private readonly EducationRequirement $educationRequirement = new EducationRequirement,
         private readonly DetectListingPathType $detectPathType = new DetectListingPathType,
+        private readonly ListingLocation $listingLocation = new ListingLocation,
     ) {
     }
 
@@ -28,12 +31,20 @@ class EvaluateMatchHardRules
             return $this->fail(MatchHardSkipReason::MissingCompanyApplyUrl);
         }
 
+        if ($this->failsOffPath($listing)) {
+            return $this->fail(MatchHardSkipReason::OffPath);
+        }
+
         if ($this->failsIndustry($profile, $listing)) {
             return $this->fail(MatchHardSkipReason::Industry);
         }
 
         if ($this->failsGermany($listing)) {
             return $this->fail(MatchHardSkipReason::NotGermany);
+        }
+
+        if ($this->failsProvince($profile, $listing)) {
+            return $this->fail(MatchHardSkipReason::Province);
         }
 
         if ($this->failsEducation($profile, $listing)) {
@@ -91,6 +102,14 @@ class EvaluateMatchHardRules
         return ApplyUrlPreference::companyApplyUrlIssue((string) $listing->source, $url) !== null;
     }
 
+    private function failsOffPath(Listing $listing): bool
+    {
+        $title = is_string($listing->title) ? $listing->title : null;
+        $category = is_string($listing->category) ? $listing->category : null;
+
+        return ! IndustryTaxonomy::isOnPathListing($title, $category);
+    }
+
     private function failsIndustry(Profile $profile, Listing $listing): bool
     {
         $industries = [];
@@ -134,6 +153,23 @@ class EvaluateMatchHardRules
         }
 
         return strtoupper($country) !== 'DE';
+    }
+
+    /**
+     * Empty preferred provinces → all allowed.
+     * Unknown listing province (no/unmapped PLZ) → do not hard-skip.
+     * willing_to_relocate does not override a non-empty province list.
+     */
+    private function failsProvince(Profile $profile, Listing $listing): bool
+    {
+        $preferred = $profile->provinceList();
+        if ($preferred === []) {
+            return false;
+        }
+
+        $city = is_string($listing->city) ? $listing->city : null;
+
+        return ! $this->listingLocation->provinceAllowed($preferred, $city);
     }
 
     private function failsEducation(Profile $profile, Listing $listing): bool
@@ -191,24 +227,28 @@ class EvaluateMatchHardRules
         return false;
     }
 
+    /**
+     * Blank preferred_occupation (null, empty, or whitespace) cannot be evaluated
+     * and does not hard-skip. Missing Wunschberuf is not an occupation mismatch;
+     * soft rank stays on the no-occupation band (base 50), under the default
+     * proposed floor unless staff passes includeWeak.
+     *
+     * When the goal is set, none and adjacent (lower ladder) hard-skip. Strong
+     * and partial pass. Same scorer as soft signals — family synonyms do not
+     * rescue a lower-ladder title (Pflegefachkraft does not propose Pflegehelfer).
+     */
     private function failsOccupation(Profile $profile, Listing $listing): bool
     {
         $occupation = is_string($profile->preferred_occupation) ? $profile->preferred_occupation : null;
         $title = is_string($listing->title) ? $listing->title : null;
 
-        $quality = PositionTitleMatch::quality($occupation, $title);
+        $quality = OccupationGoalMatch::evaluate($occupation, $title)['quality'] ?? null;
 
-        // Blank preferred_occupation → cannot evaluate → do not hard-skip.
         if ($quality === null) {
             return false;
         }
 
-        if ($quality !== 'none') {
-            return false;
-        }
-
-        // Taxonomy family synonyms (e.g. Pflegefachkraft ↔ Altenpfleger / Pflegefachhelfer).
-        return ! $this->titleMatchesOccupationFamilies($profile, $title);
+        return in_array($quality, ['none', 'adjacent'], true);
     }
 
     private function titleMatchesOccupationFamilies(Profile $profile, ?string $title): bool

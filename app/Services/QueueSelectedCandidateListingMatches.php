@@ -5,15 +5,19 @@ namespace App\Services;
 use App\Enums\MatchStatus;
 use App\Enums\Role;
 use App\Exceptions\ApplyCapExceededException;
+use App\Exceptions\ListingOffPathException;
 use App\Exceptions\MatchNotProposedException;
 use App\Exceptions\MissingCompanyApplyUrlException;
 use App\Exceptions\PathTypeNotAllowedException;
+use App\Exceptions\ProvinceNotAllowedException;
 use App\Models\Application;
 use App\Models\CandidateListingMatch;
 use App\Models\Profile;
 use App\Models\User;
 use App\Support\ApplyUrlPreference;
 use App\Support\DetectListingPathType;
+use App\Support\IndustryTaxonomy;
+use App\Support\ListingLocation;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 use RuntimeException;
@@ -24,6 +28,7 @@ class QueueSelectedCandidateListingMatches
         private readonly CreateQueuedApplicationFromMatch $createQueuedApplication,
         private readonly ResolveApplyCapUsage $resolveApplyCapUsage,
         private readonly DetectListingPathType $detectPathType = new DetectListingPathType,
+        private readonly ListingLocation $listingLocation = new ListingLocation,
     ) {
     }
 
@@ -77,7 +82,9 @@ class QueueSelectedCandidateListingMatches
 
             foreach ($matches as $match) {
                 $this->assertUsableCompanyApplyUrl($match);
+                $this->assertOnPathListing($match);
                 $this->assertPathTypeAllowed($match, $profile);
+                $this->assertProvinceAllowed($match, $profile);
             }
 
             $queuedMatches = [];
@@ -128,6 +135,21 @@ class QueueSelectedCandidateListingMatches
         }
     }
 
+    private function assertOnPathListing(CandidateListingMatch $match): void
+    {
+        $listing = $match->listing;
+        if ($listing === null) {
+            throw new ListingOffPathException;
+        }
+
+        $title = is_string($listing->title) ? $listing->title : null;
+        $category = is_string($listing->category) ? $listing->category : null;
+
+        if (! IndustryTaxonomy::isOnPathListing($title, $category)) {
+            throw new ListingOffPathException;
+        }
+    }
+
     private function assertPathTypeAllowed(CandidateListingMatch $match, Profile $profile): void
     {
         $allowed = $profile->desiredPathTypes();
@@ -143,6 +165,24 @@ class QueueSelectedCandidateListingMatches
         $detected = $this->detectPathType->handle($listing);
         if (! in_array($detected, $allowed, true)) {
             throw new PathTypeNotAllowedException;
+        }
+    }
+
+    private function assertProvinceAllowed(CandidateListingMatch $match, Profile $profile): void
+    {
+        $preferred = $profile->provinceList();
+        if ($preferred === []) {
+            return;
+        }
+
+        $listing = $match->listing;
+        if ($listing === null) {
+            throw new ProvinceNotAllowedException;
+        }
+
+        $city = is_string($listing->city) ? $listing->city : null;
+        if (! $this->listingLocation->provinceAllowed($preferred, $city)) {
+            throw new ProvinceNotAllowedException;
         }
     }
 }

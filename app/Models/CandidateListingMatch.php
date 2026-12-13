@@ -22,6 +22,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'queued_at',
     'force_queued_by',
     'force_queued_at',
+    'force_queue_reason',
+    'force_queued_from_hard_skip_reason',
 ])]
 class CandidateListingMatch extends Model
 {
@@ -73,6 +75,7 @@ class CandidateListingMatch extends Model
             'ranked_at' => 'datetime',
             'queued_at' => 'datetime',
             'force_queued_at' => 'datetime',
+            'force_queued_from_hard_skip_reason' => MatchHardSkipReason::class,
         ];
     }
 }

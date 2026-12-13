@@ -5,18 +5,24 @@ namespace App\Http\Controllers;
 use App\Enums\MatchStatus;
 use App\Enums\Role;
 use App\Exceptions\ApplyCapExceededException;
+use App\Exceptions\ForceQueueHardSkipBlockedException;
+use App\Exceptions\ForceQueueReasonRequiredException;
+use App\Exceptions\ListingOffPathException;
 use App\Exceptions\MatchNotInReviewException;
 use App\Exceptions\MatchNotProposedException;
 use App\Exceptions\MatchNotRejectableException;
 use App\Exceptions\MatchNotSkippedException;
 use App\Exceptions\MissingCompanyApplyUrlException;
 use App\Exceptions\PathTypeNotAllowedException;
+use App\Exceptions\ProvinceNotAllowedException;
+use App\Http\Requests\AssignListingsRequest;
 use App\Http\Requests\ListMatchesRequest;
 use App\Http\Requests\QueueSelectedMatchesRequest;
 use App\Models\CandidateListingMatch;
 use App\Models\User;
 use App\Enums\MatchHardSkipReason;
 use App\Services\ApproveReviewMatch;
+use App\Services\AssignListingsToApplicants;
 use App\Services\BuildMatchOpsItem;
 use App\Services\ForceQueueCandidateListingMatch;
 use App\Services\MarkMatchNotAFit;
@@ -33,6 +39,7 @@ class StaffMatchController extends Controller
         private readonly BuildMatchOpsItem $buildMatchOpsItem,
         private readonly ForceQueueCandidateListingMatch $forceQueue,
         private readonly QueueSelectedCandidateListingMatches $queueSelected,
+        private readonly AssignListingsToApplicants $assignListings,
         private readonly MarkMatchNotAFit $markNotAFit,
         private readonly ApproveReviewMatch $approveReview,
         private readonly ResolveApplyCapUsage $resolveApplyCapUsage,
@@ -117,6 +124,45 @@ class StaffMatchController extends Controller
         return response()->json($payload);
     }
 
+    public function assign(AssignListingsRequest $request): JsonResponse
+    {
+        /** @var list<int> $listingIds */
+        $listingIds = array_map('intval', $request->input('listingIds', []));
+        /** @var list<int> $userIds */
+        $userIds = array_map('intval', $request->input('userIds', []));
+        $reason = $request->filled('reason')
+            ? $request->string('reason')->toString()
+            : null;
+
+        try {
+            $result = $this->assignListings->handle(
+                $request->user(),
+                $listingIds,
+                $userIds,
+                $reason,
+            );
+        } catch (InvalidArgumentException $exception) {
+            $code = $exception->getMessage();
+            if ($code === 'assign_too_many') {
+                return response()->json([
+                    'code' => 'validation_error',
+                    'message' => 'Too many listings or applicants in one assign request.',
+                ], 422);
+            }
+
+            return response()->json([
+                'code' => 'validation_error',
+                'message' => 'Invalid assign selection.',
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'results' => $result['results'],
+            'summary' => $result['summary'],
+        ]);
+    }
+
     public function queueSelected(QueueSelectedMatchesRequest $request): JsonResponse
     {
         $userId = (int) $request->integer('userId');
@@ -141,10 +187,7 @@ class StaffMatchController extends Controller
                 'applyCap' => $exception->applyCap,
             ], 409);
         } catch (MissingCompanyApplyUrlException $exception) {
-            return response()->json([
-                'code' => 'missing_company_apply_url',
-                'message' => $this->missingCompanyApplyUrlMessage($exception->reason()),
-            ], 422);
+            return $this->missingCompanyApplyUrlResponse($exception);
         } catch (MatchNotProposedException) {
             return response()->json([
                 'code' => 'match_not_proposed',
@@ -154,6 +197,16 @@ class StaffMatchController extends Controller
             return response()->json([
                 'code' => 'path_type_not_allowed',
                 'message' => 'Listing path type is not in the candidate allowed job types.',
+            ], 409);
+        } catch (ProvinceNotAllowedException) {
+            return response()->json([
+                'code' => 'province_not_allowed',
+                'message' => 'Listing province is not in the candidate preferred provinces.',
+            ], 409);
+        } catch (ListingOffPathException) {
+            return response()->json([
+                'code' => 'listing_off_path',
+                'message' => 'Listing is outside Joinera training paths and cannot be queued.',
             ], 409);
         } catch (InvalidArgumentException $exception) {
             $code = $exception->getMessage();
@@ -194,8 +247,21 @@ class StaffMatchController extends Controller
             ], 404);
         }
 
+        $reason = trim((string) $request->input('reason', ''));
+
         try {
-            $result = $this->forceQueue->handle($match, $request->user());
+            $result = $this->forceQueue->handle($match, $request->user(), $reason);
+        } catch (ForceQueueReasonRequiredException) {
+            return response()->json([
+                'code' => 'force_queue_reason_required',
+                'message' => 'A non-empty reason is required to force-queue a match.',
+            ], 422);
+        } catch (ForceQueueHardSkipBlockedException $exception) {
+            return response()->json([
+                'code' => 'force_queue_hard_skip_blocked',
+                'message' => $exception->getMessage(),
+                'hardSkipReason' => $exception->hardSkipReason->value,
+            ], 403);
         } catch (ApplyCapExceededException $exception) {
             return response()->json([
                 'code' => 'apply_cap_reached',
@@ -203,10 +269,7 @@ class StaffMatchController extends Controller
                 'applyCap' => $exception->applyCap,
             ], 409);
         } catch (MissingCompanyApplyUrlException $exception) {
-            return response()->json([
-                'code' => 'missing_company_apply_url',
-                'message' => $this->missingCompanyApplyUrlMessage($exception->reason()),
-            ], 422);
+            return $this->missingCompanyApplyUrlResponse($exception);
         } catch (MatchNotSkippedException) {
             return response()->json([
                 'code' => 'match_not_skipped',
@@ -269,6 +332,29 @@ class StaffMatchController extends Controller
         return response()->json([
             'match' => $this->buildMatchOpsItem->handle($updated),
         ]);
+    }
+
+    private function missingCompanyApplyUrlResponse(MissingCompanyApplyUrlException $exception): JsonResponse
+    {
+        $reason = $exception->reason();
+
+        return response()->json([
+            'code' => $this->companyApplyUrlErrorCode($reason),
+            'message' => $this->missingCompanyApplyUrlMessage($reason),
+        ], 422);
+    }
+
+    private function companyApplyUrlErrorCode(string $reason): string
+    {
+        return match ($reason) {
+            'missing_company_apply_url',
+            'board_only_apply_url',
+            'homepage_only_apply_url',
+            'weak_company_apply_url',
+            'search_results_apply_url',
+            'static_download_apply_url' => $reason,
+            default => 'missing_company_apply_url',
+        };
     }
 
     private function missingCompanyApplyUrlMessage(string $reason): string

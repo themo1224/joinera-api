@@ -32,6 +32,8 @@ class CandidateListingMatchFactory extends Factory
             'queued_at' => null,
             'force_queued_by' => null,
             'force_queued_at' => null,
+            'force_queue_reason' => null,
+            'force_queued_from_hard_skip_reason' => null,
         ];
     }
 
@@ -42,6 +44,7 @@ class CandidateListingMatchFactory extends Factory
             'queued_at' => null,
             'force_queued_by' => null,
             'force_queued_at' => null,
+            'force_queue_reason' => null,
         ]);
     }
 
@@ -53,6 +56,7 @@ class CandidateListingMatchFactory extends Factory
             'queued_at' => null,
             'force_queued_by' => null,
             'force_queued_at' => null,
+            'force_queue_reason' => null,
         ]);
     }
 
@@ -73,6 +77,7 @@ class CandidateListingMatchFactory extends Factory
             'queued_at' => null,
             'force_queued_by' => null,
             'force_queued_at' => null,
+            'force_queue_reason' => null,
         ]);
     }
 

@@ -28,7 +28,7 @@ class RematchCandidateAgainstListings
         $user->loadMissing('profile');
 
         $this->listingQuery
-            ->handle($user->profile)
+            ->handle($user->profile, (int) $user->id)
             ->chunkById(self::CHUNK_SIZE, function ($listings) use ($user): void {
                 foreach ($listings as $listing) {
                     /** @var Listing $listing */

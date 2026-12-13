@@ -2,7 +2,10 @@
 
 namespace App\Jobs;
 
+use App\Enums\ApplicationStatus;
 use App\Exceptions\LlmRequestException;
+use App\Models\Application;
+use App\Services\Apply\ApplyInFlightGate;
 use App\Services\Docs\PrepareApplicationDocuments;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -45,8 +48,33 @@ class PrepareApplicationDocsJob implements ShouldBeUnique, ShouldQueue, ShouldQu
         ];
     }
 
-    public function handle(PrepareApplicationDocuments $prepare): void
+    public function handle(PrepareApplicationDocuments $prepare, ApplyInFlightGate $gate): void
     {
+        // Serial gate: only one docs→apply pipeline may start while another is in-flight.
+        // force=true Staff regenerate may still run for the holder / paused apps inside prepare.
+        if (! $this->force) {
+            $application = Application::query()->find($this->applicationId);
+            if (
+                $application !== null
+                && $application->status === ApplicationStatus::Queued
+                && Application::query()
+                    ->where('status', ApplicationStatus::Queued)
+                    ->where('id', '<', $application->id)
+                    ->exists()
+            ) {
+                // FIFO: older queued apps go first (advance-serial-queue also prefers lowest id).
+                $this->release($gate->deferSeconds());
+
+                return;
+            }
+
+            if (! $gate->tryAcquire($this->applicationId)) {
+                $this->release($gate->deferSeconds());
+
+                return;
+            }
+        }
+
         try {
             $prepare->handle($this->applicationId, $this->force);
         } catch (LlmRequestException $exception) {

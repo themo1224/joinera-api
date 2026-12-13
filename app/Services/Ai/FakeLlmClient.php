@@ -33,7 +33,15 @@ class FakeLlmClient implements LlmClient
         } elseif (str_contains($lastUser, self::EMPTY_MARKER)) {
             $content = '';
         } else {
-            $content = "FAKE_COVER\n\n".$lastUser;
+            // Default replies must satisfy GeneratedDocCompleteness (cover closing / CV sentence end).
+            $task = isset($options['task']) ? (string) $options['task'] : '';
+            if (str_contains($task, 'cover')) {
+                $content = "Sehr geehrte Damen und Herren,\n\n"
+                    ."FAKE_COVER für die Bewerbung.\n\n"
+                    .'Mit freundlichen Grüßen';
+            } else {
+                $content = 'FAKE_CV_ABOUT. Professionelle Zusammenfassung basierend auf dem Profil.';
+            }
         }
 
         return new LlmChatResult(

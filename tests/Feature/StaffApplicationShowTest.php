@@ -117,6 +117,62 @@ class StaffApplicationShowTest extends TestCase
             ->assertJsonPath('status', 'queued');
     }
 
+    public function test_show_exposes_phase0_scene_fields_from_form_plan(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = Application::factory()->applying()->create();
+
+        ApplyAttempt::factory()->retryable('ats_handoff_unadopted')->create([
+            'application_id' => $application->id,
+            'form_plan' => [
+                'stop_scene' => 'external_ats',
+                'scene' => 'external_ats',
+                'last_cta' => 'Apply now',
+                'agent_host' => 'career5.successfactors.eu',
+                'apply_handoff_url' => 'https://career5.successfactors.eu/career?career_job_req_id=59226',
+                'ats_hint' => 'successfactors',
+                'funnel' => [
+                    'reached' => ['landing', 'entry_cta', 'ats_adopt'],
+                    'drop_stage' => 'form_ready',
+                    'stop_scene' => 'external_ats',
+                ],
+                'open_targets' => [
+                    ['url' => 'https://career5.successfactors.eu/career?career_job_req_id=59226', 'kind' => 'page'],
+                ],
+                'ai_total' => [
+                    'budget_used' => 4,
+                    'budget_max' => 24,
+                    'agent_turn_enabled' => true,
+                ],
+            ],
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id)
+            ->assertOk()
+            ->assertJsonPath('attempts.0.stopReason', 'ats_handoff_unadopted')
+            ->assertJsonPath('attempts.0.failureCode', 'ats_handoff_unadopted')
+            ->assertJsonPath('attempts.0.stopScene', 'external_ats')
+            ->assertJsonPath('attempts.0.lastCtaLabel', 'Apply now')
+            ->assertJsonPath('attempts.0.agentHost', 'career5.successfactors.eu')
+            ->assertJsonPath(
+                'attempts.0.applyHandoffUrl',
+                'https://career5.successfactors.eu/career?career_job_req_id=59226',
+            )
+            ->assertJsonPath('attempts.0.funnelDropStage', 'form_ready')
+            ->assertJsonPath('attempts.0.funnelReached.0', 'landing')
+            ->assertJsonPath('attempts.0.aiBudgetUsed', 4)
+            ->assertJsonPath('attempts.0.aiBudgetMax', 24)
+            ->assertJsonPath(
+                'attempts.0.openTargets.0.url',
+                'https://career5.successfactors.eu/career?career_job_req_id=59226',
+            )
+            ->assertJsonPath(
+                'currentApplyUrl',
+                'https://career5.successfactors.eu/career?career_job_req_id=59226',
+            );
+    }
+
     public function test_show_missing_application_is_404(): void
     {
         $staff = User::factory()->staff()->create();

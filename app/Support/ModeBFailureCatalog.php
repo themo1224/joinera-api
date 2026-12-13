@@ -60,7 +60,7 @@ final class ModeBFailureCatalog
         $key = strtolower($raw);
         $known = self::map()[$key] ?? null;
         if ($known !== null) {
-            return $known;
+            return self::elevateForKind($known, $kind);
         }
 
         // Prefix-style worker details (navigation_failed:…).
@@ -68,7 +68,7 @@ final class ModeBFailureCatalog
             $prefix = explode(':', $key, 2)[0];
             $knownPrefix = self::map()[$prefix] ?? null;
             if ($knownPrefix !== null) {
-                return array_merge($knownPrefix, ['code' => $prefix]);
+                return self::elevateForKind(array_merge($knownPrefix, ['code' => $prefix]), $kind);
             }
         }
 
@@ -79,6 +79,24 @@ final class ModeBFailureCatalog
             severity: self::kindSeverity($kind),
             needsHelp: $kind === ApplyAttemptKind::Challenge,
         );
+    }
+
+    /**
+     * Challenge attempts are Staff pauses even when the raw stop_reason is a soft-retry code.
+     *
+     * @param  array{code: string, labelEn: string, labelDe: string, severity: string, needsHelp: bool}  $entry
+     * @return array{code: string, labelEn: string, labelDe: string, severity: string, needsHelp: bool}
+     */
+    private static function elevateForKind(array $entry, ?ApplyAttemptKind $kind): array
+    {
+        if ($kind !== ApplyAttemptKind::Challenge) {
+            return $entry;
+        }
+
+        $entry['severity'] = 'block';
+        $entry['needsHelp'] = true;
+
+        return $entry;
     }
 
     /**
@@ -130,6 +148,13 @@ final class ModeBFailureCatalog
                 'cookie_wall',
                 'Cookie banner could not be dismissed',
                 'Cookie-Banner ließ sich nicht schließen',
+                'block',
+                true,
+            ),
+            BlockEvent::KIND_SITE_BLOCKER => self::entry(
+                'site_blocker',
+                'This company site has a blocker — Staff must finish',
+                'Diese Firmenseite hat einen Blocker — Staff muss fertigstellen',
                 'block',
                 true,
             ),
@@ -273,6 +298,48 @@ final class ModeBFailureCatalog
                 'warn',
                 false,
             ),
+            'entry_cta_miss' => self::entry(
+                'entry_cta_miss',
+                'Apply entry button present but form was not entered (will retry)',
+                'Bewerbungs-Einstieg sichtbar, Formular nicht erreicht (Retry)',
+                'warn',
+                false,
+            ),
+            'ats_handoff_unadopted' => self::entry(
+                'ats_handoff_unadopted',
+                'Left company page for an ATS host but could not continue on it (will retry)',
+                'Zur ATS-Seite gewechselt, dort nicht fortgesetzt (Retry)',
+                'warn',
+                false,
+            ),
+            'cross_origin_target_ignored' => self::entry(
+                'cross_origin_target_ignored',
+                'Apply opened in another origin/tab that we did not adopt (will retry)',
+                'Bewerbung in anderem Tab/Origin geöffnet — nicht übernommen (Retry)',
+                'warn',
+                false,
+            ),
+            'site_blocker' => self::entry(
+                'site_blocker',
+                'This company site has a blocker — Staff must finish',
+                'Diese Firmenseite hat einen Blocker — Staff muss fertigstellen',
+                'block',
+                true,
+            ),
+            'agent_stuck' => self::entry(
+                'agent_stuck',
+                'Apply agent stuck on the same page/scene — Staff must finish',
+                'Apply-Agent steckt auf derselben Seite/Szene fest — Staff muss fertigstellen',
+                'block',
+                true,
+            ),
+            'agent_budget_exhausted' => self::entry(
+                'agent_budget_exhausted',
+                'Apply AI budget exhausted before the form was completed — Staff must finish',
+                'Apply-KI-Budget erschöpft bevor das Formular fertig war — Staff muss fertigstellen',
+                'block',
+                true,
+            ),
             'max_steps_exceeded' => self::entry(
                 'max_steps_exceeded',
                 'Multi-step form exceeded step limit (will retry)',
@@ -282,15 +349,29 @@ final class ModeBFailureCatalog
             ),
             'confirmation_not_found' => self::entry(
                 'confirmation_not_found',
-                'Submit ran but thank-you page was not confirmed (will retry)',
-                'Absenden ok, Danke-Seite nicht bestätigt (Retry)',
+                'Submit clicked, but no thank-you / received proof was found yet (will auto-retry)',
+                'Absenden geklickt, aber noch kein Danke-/Eingangs-Nachweis (automatischer Retry)',
+                'warn',
+                false,
+            ),
+            'confirmation_ambiguous' => self::entry(
+                'confirmation_ambiguous',
+                'Submit clicked, but thank-you detection was unclear (will auto-retry)',
+                'Absenden geklickt, Danke-Erkennung unklar (automatischer Retry)',
                 'warn',
                 false,
             ),
             'form_still_open' => self::entry(
                 'form_still_open',
-                'Absenden ran but the apply form is still open (will retry)',
-                'Absenden gelaufen, Bewerbungsformular noch offen (Retry)',
+                'Submit clicked, but no thank-you page yet — apply form still visible (will auto-retry)',
+                'Absenden geklickt, aber noch keine Danke-Seite — Formular noch sichtbar (automatischer Retry)',
+                'warn',
+                false,
+            ),
+            'form_validation' => self::entry(
+                'form_validation',
+                'Company form still has required/invalid fields (e.g. message too long) after submit (will auto-retry)',
+                'Firmenformular hat nach Absenden noch Pflicht-/Fehlerfelder (z. B. Nachricht zu lang) (automatischer Retry)',
                 'warn',
                 false,
             ),
@@ -298,6 +379,20 @@ final class ModeBFailureCatalog
                 'worker_timeout',
                 'Company browser worker timed out — no response (will retry)',
                 'Firmen-Browser-Worker Zeitüberschreitung — keine Antwort (Retry)',
+                'warn',
+                false,
+            ),
+            'stale_applying' => self::entry(
+                'stale_applying',
+                'Apply stuck in flight with no progress — paused for Staff',
+                'Bewerbung hing ohne Fortschritt — für Staff pausiert',
+                'block',
+                true,
+            ),
+            'stale_claim' => self::entry(
+                'stale_claim',
+                'Apply attempt was abandoned mid-flight (reclaimed)',
+                'Bewerbungsversuch mitten im Lauf abgebrochen (zurückgeholt)',
                 'warn',
                 false,
             ),
@@ -368,6 +463,55 @@ final class ModeBFailureCatalog
                 'softgarden_waiting_letzten',
                 'Softgarden next-step CTA never appeared (will retry)',
                 'Softgarden Weiter/letzten-Schritt erschien nicht (Retry)',
+                'warn',
+                false,
+            ),
+            'form_controls_not_ready' => self::entry(
+                'form_controls_not_ready',
+                'Application form controls did not load in time (will retry)',
+                'Bewerbungsformular-Felder luden nicht rechtzeitig (Retry)',
+                'warn',
+                false,
+            ),
+            'successfactors_spa_not_ready' => self::entry(
+                'successfactors_spa_not_ready',
+                'SuccessFactors application wizard did not load in time (will retry)',
+                'SuccessFactors Bewerbungsassistent lud nicht rechtzeitig (Retry)',
+                'warn',
+                false,
+            ),
+            'successfactors_wizard_incomplete' => self::entry(
+                'successfactors_wizard_incomplete',
+                'SuccessFactors wizard step incomplete (required fields) — will retry',
+                'SuccessFactors Assistentenschritt unvollständig (Pflichtfelder) — Retry',
+                'warn',
+                false,
+            ),
+            'successfactors_upload_not_ready' => self::entry(
+                'successfactors_upload_not_ready',
+                'SuccessFactors CV/document upload not accepted yet — will retry',
+                'SuccessFactors Lebenslauf/Dokument noch nicht übernommen — Retry',
+                'warn',
+                false,
+            ),
+            'submit_failed' => self::entry(
+                'submit_failed',
+                'Submit step failed unexpectedly (will retry)',
+                'Absenden unerwartet fehlgeschlagen (Retry)',
+                'warn',
+                false,
+            ),
+            'submit_not_found' => self::entry(
+                'submit_not_found',
+                'Submit button not found on the application form (will retry)',
+                'Absenden-Button im Formular nicht gefunden (Retry)',
+                'warn',
+                false,
+            ),
+            'submit_click_blocked' => self::entry(
+                'submit_click_blocked',
+                'Submit button could not be clicked (will retry)',
+                'Absenden-Button nicht klickbar (Retry)',
                 'warn',
                 false,
             ),

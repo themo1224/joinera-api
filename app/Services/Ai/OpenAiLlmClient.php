@@ -130,12 +130,20 @@ class OpenAiLlmClient implements LlmClient
             }
 
             $skipProvider = $status === 401 || $status === 403;
+            $lowerMessage = strtolower($message);
             $unsupportedParam = $status === 400 && (
-                str_contains(strtolower($message), 'unsupported parameter')
-                || str_contains(strtolower($message), 'unsupported_value')
+                str_contains($lowerMessage, 'unsupported parameter')
+                || str_contains($lowerMessage, 'unsupported_value')
             );
+            // Deprecated / unknown model → try next hop in the task chain.
+            $modelGone = str_contains($lowerMessage, 'deprecated')
+                || str_contains($lowerMessage, 'model_not_found')
+                || str_contains($lowerMessage, 'does not exist')
+                || str_contains($lowerMessage, 'invalid model');
             $retryable = $skipProvider
                 || $unsupportedParam
+                || $modelGone
+                || $status === 404
                 || $status === 429
                 || $status >= 500
                 || $this->looksLikeOverloaded($message);

@@ -113,7 +113,7 @@ class SubmitApplicationClaimTest extends TestCase
         $this->assertNotNull($attempt);
         $this->assertSame(ApplyAttemptKind::HardFail, $attempt->kind);
         $this->assertSame('profile_not_approved', $attempt->stop_reason);
-        $this->assertSame(ApplicationStatus::Applying, $application->fresh()->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
     }
 
     public function test_mailbox_not_ready_writes_hard_fail_attempt(): void
@@ -126,7 +126,7 @@ class SubmitApplicationClaimTest extends TestCase
         $this->assertNotNull($attempt);
         $this->assertSame(ApplyAttemptKind::HardFail, $attempt->kind);
         $this->assertSame('mailbox_not_ready', $attempt->stop_reason);
-        $this->assertSame(ApplicationStatus::Applying, $application->fresh()->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
     }
 
     public function test_ready_non_gmx_mailbox_writes_hard_fail_attempt(): void
@@ -167,7 +167,7 @@ class SubmitApplicationClaimTest extends TestCase
         $this->assertNotNull($attempt);
         $this->assertSame(ApplyAttemptKind::HardFail, $attempt->kind);
         $this->assertSame('missing_company_apply_url', $attempt->stop_reason);
-        $this->assertSame(ApplicationStatus::Applying, $application->fresh()->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
     }
 
     public function test_dead_company_apply_url_writes_apply_url_not_found(): void
@@ -187,7 +187,17 @@ class SubmitApplicationClaimTest extends TestCase
         $this->assertNotNull($attempt);
         $this->assertSame(ApplyAttemptKind::HardFail, $attempt->kind);
         $this->assertSame('apply_url_not_found', $attempt->stop_reason);
-        $this->assertSame(ApplicationStatus::Applying, $application->fresh()->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
+    }
+
+    public function test_claim_refuses_paused_application(): void
+    {
+        $application = $this->makeClaimableApplication(status: ApplicationStatus::Paused);
+
+        $attempt = app(ClaimApplyingApplication::class)->handle($application->id);
+
+        $this->assertNull($attempt);
+        $this->assertSame(0, ApplyAttempt::query()->where('application_id', $application->id)->count());
     }
 
     public function test_paused_board_site_identity_does_not_block_company_claim(): void
@@ -212,6 +222,8 @@ class SubmitApplicationClaimTest extends TestCase
 
     public function test_failed_finalizes_open_attempt_as_retryable_worker_timeout(): void
     {
+        config(['joinera.apply.same_stop_reason_limit' => 3]);
+
         $application = $this->makeClaimableApplication();
         $attempt = app(ClaimApplyingApplication::class)->handle($application->id);
         $this->assertNotNull($attempt);
@@ -225,6 +237,46 @@ class SubmitApplicationClaimTest extends TestCase
         $attempt->refresh();
         $this->assertSame(ApplyAttemptKind::Retryable, $attempt->kind);
         $this->assertSame('worker_timeout', $attempt->stop_reason);
+        $this->assertSame(ApplicationStatus::Applying, $application->fresh()->status);
+    }
+
+    public function test_failed_trips_circuit_after_consecutive_same_reason(): void
+    {
+        Queue::fake([
+            \App\Jobs\RecordApplyChallengeAlert::class,
+        ]);
+        config(['joinera.apply.same_stop_reason_limit' => 3]);
+
+        $application = $this->makeClaimableApplication();
+
+        ApplyAttempt::factory()->retryable('worker_timeout')->create([
+            'application_id' => $application->id,
+        ]);
+        ApplyAttempt::factory()->retryable('worker_timeout')->create([
+            'application_id' => $application->id,
+        ]);
+
+        $attempt = app(ClaimApplyingApplication::class)->handle($application->id);
+        $this->assertNotNull($attempt);
+        $this->assertNull($attempt->kind);
+
+        $job = new SubmitApplicationJob($application->id);
+        $job->failed(new \RuntimeException(
+            'cURL error 28: Operation timed out after 120001 milliseconds with 0 bytes received'
+        ));
+
+        $attempt->refresh();
+        $this->assertSame(ApplyAttemptKind::Challenge, $attempt->kind);
+        $this->assertSame('worker_timeout', $attempt->stop_reason);
+        $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
+        $this->assertSame(
+            1,
+            \App\Models\BlockEvent::query()
+                ->where('application_id', $application->id)
+                ->where('observed_kind', 'worker_timeout')
+                ->whereNull('resolved_at')
+                ->count(),
+        );
     }
 
     public function test_failed_noop_when_attempt_already_finalized(): void

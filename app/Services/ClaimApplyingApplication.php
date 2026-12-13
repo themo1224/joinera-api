@@ -11,6 +11,7 @@ use App\Models\Application;
 use App\Models\ApplyAttempt;
 use App\Models\MailboxIdentity;
 use App\Models\SiteIdentity;
+use App\Services\Apply\TransitionApplicationOnApplyOutcome;
 use App\Services\ArbeitsagenturDe\ArbeitsagenturDeListingApplyUrlUpgrader;
 use App\Services\Azubiyo\AzubiyoExternalApplyResolver;
 use App\Support\ApplyUrlPreference;
@@ -31,6 +32,10 @@ use Illuminate\Support\Facades\DB;
  */
 class ClaimApplyingApplication
 {
+    public function __construct(
+        private readonly TransitionApplicationOnApplyOutcome $transition = new TransitionApplicationOnApplyOutcome,
+    ) {}
+
     public function handle(int $applicationId): ?ApplyAttempt
     {
         return DB::transaction(function () use ($applicationId): ?ApplyAttempt {
@@ -202,6 +207,9 @@ class ClaimApplyingApplication
         $attempt->stop_reason = $stopReason;
         $attempt->confirmation_reference = null;
         $attempt->save();
+
+        // Nested transaction joins the outer claim lock; pause after attempt is durable.
+        $this->transition->pause($application);
 
         return $attempt;
     }

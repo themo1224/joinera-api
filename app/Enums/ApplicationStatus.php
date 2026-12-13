@@ -8,6 +8,7 @@ enum ApplicationStatus: string
     case Queued = 'queued';
     case PreparingDocs = 'preparing_docs';
     case Applying = 'applying';
+    case Paused = 'paused';
     case Submitted = 'submitted';
     case ReplyReceived = 'reply_received';
     case Interview = 'interview';

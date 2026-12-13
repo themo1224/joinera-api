@@ -170,6 +170,8 @@ class ModeBThankYouKpiTest extends TestCase
         $this->assertSame(1, $snapshot['plan43Signals']['resumeConfirmOnly']);
         $this->assertSame(1, $snapshot['plan43Signals']['softgardenCvNotReady']);
         $this->assertSame(1, $snapshot['plan43Signals']['confirmationNotFound']);
+        $this->assertSame(0, $snapshot['plan43Signals']['formStillOpen']);
+        $this->assertSame(0, $snapshot['plan43Signals']['confirmationAmbiguous']);
     }
 
     public function test_is_eligible_requires_form_evidence_for_non_success_attempts(): void

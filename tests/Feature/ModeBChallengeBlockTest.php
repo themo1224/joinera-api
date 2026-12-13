@@ -63,7 +63,7 @@ class ModeBChallengeBlockTest extends TestCase
         $this->app->call([new SubmitApplicationJob($application->id), 'handle']);
 
         $application->refresh();
-        $this->assertSame(ApplicationStatus::Applying, $application->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->status);
 
         $attempt = ApplyAttempt::query()->where('application_id', $application->id)->first();
         $this->assertNotNull($attempt);

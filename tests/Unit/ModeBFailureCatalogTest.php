@@ -37,6 +37,9 @@ class ModeBFailureCatalogTest extends TestCase
             'profile_incomplete' => ['profile_incomplete', 'missing required apply'],
             'mailbox_not_ready' => ['mailbox_not_ready', 'GMX apply mailbox'],
             'confirmation_not_found' => ['confirmation_not_found', 'thank-you'],
+            'confirmation_ambiguous' => ['confirmation_ambiguous', 'unclear'],
+            'form_still_open' => ['form_still_open', 'apply form still visible'],
+            'form_validation' => ['form_validation', 'required fields'],
             'empty_document_upload' => ['empty_document_upload', 'not accepted on a present form slot'],
             'missing_artifacts' => ['missing_artifacts', 'CV or cover letter'],
             'worker_timeout' => ['worker_timeout', 'browser worker timed out'],
@@ -49,7 +52,48 @@ class ModeBFailureCatalogTest extends TestCase
             'softgarden_personal_incomplete' => ['softgarden_personal_incomplete', 'personal step incomplete'],
             'softgarden_cv_not_ready' => ['softgarden_cv_not_ready', 'CV not accepted'],
             'softgarden_waiting_letzten' => ['softgarden_waiting_letzten', 'next-step CTA'],
+            'form_controls_not_ready' => ['form_controls_not_ready', 'form controls did not load'],
+            'successfactors_spa_not_ready' => ['successfactors_spa_not_ready', 'SuccessFactors application wizard'],
+            'successfactors_wizard_incomplete' => ['successfactors_wizard_incomplete', 'wizard step incomplete'],
+            'successfactors_upload_not_ready' => ['successfactors_upload_not_ready', 'CV/document upload'],
+            'submit_failed' => ['submit_failed', 'Submit step failed'],
+            'submit_not_found' => ['submit_not_found', 'Submit button not found'],
+            'submit_click_blocked' => ['submit_click_blocked', 'could not be clicked'],
+            'entry_cta_miss' => ['entry_cta_miss', 'Apply entry button'],
+            'ats_handoff_unadopted' => ['ats_handoff_unadopted', 'ATS host'],
+            'cross_origin_target_ignored' => ['cross_origin_target_ignored', 'another origin'],
+            'site_blocker' => ['site_blocker', 'site has a blocker'],
+            'agent_stuck' => ['agent_stuck', 'stuck on the same page'],
+            'agent_budget_exhausted' => ['agent_budget_exhausted', 'AI budget exhausted'],
         ];
+    }
+
+    public function test_site_blocker_is_staff_block(): void
+    {
+        $mapped = ModeBFailureCatalog::resolve('site_blocker', ApplyAttemptKind::Challenge);
+
+        $this->assertSame('site_blocker', $mapped['code']);
+        $this->assertSame('block', $mapped['severity']);
+        $this->assertTrue($mapped['needsHelp']);
+        $this->assertStringContainsString('blocker', strtolower($mapped['labelEn']));
+    }
+
+    public function test_agent_stuck_is_staff_block(): void
+    {
+        $mapped = ModeBFailureCatalog::resolve('agent_stuck', ApplyAttemptKind::Challenge);
+
+        $this->assertSame('agent_stuck', $mapped['code']);
+        $this->assertSame('block', $mapped['severity']);
+        $this->assertTrue($mapped['needsHelp']);
+    }
+
+    public function test_agent_budget_exhausted_is_staff_block(): void
+    {
+        $mapped = ModeBFailureCatalog::forBlockKind('agent_budget_exhausted');
+
+        $this->assertSame('agent_budget_exhausted', $mapped['code']);
+        $this->assertSame('block', $mapped['severity']);
+        $this->assertTrue($mapped['needsHelp']);
     }
 
     public function test_missing_info_lists_field_labels(): void
@@ -73,6 +117,27 @@ class ModeBFailureCatalogTest extends TestCase
         $this->assertSame('missing_info', $mapped['code']);
         $this->assertTrue($mapped['needsHelp']);
         $this->assertSame('block', $mapped['severity']);
+    }
+
+    public function test_challenge_kind_elevates_soft_retry_codes(): void
+    {
+        $soft = ModeBFailureCatalog::resolve('form_still_open', ApplyAttemptKind::Retryable);
+        $this->assertSame('warn', $soft['severity']);
+        $this->assertFalse($soft['needsHelp']);
+
+        $paused = ModeBFailureCatalog::resolve('form_still_open', ApplyAttemptKind::Challenge);
+        $this->assertSame('block', $paused['severity']);
+        $this->assertTrue($paused['needsHelp']);
+    }
+
+    public function test_stale_applying_is_staff_block(): void
+    {
+        $mapped = ModeBFailureCatalog::resolve('stale_applying', ApplyAttemptKind::Challenge);
+
+        $this->assertSame('stale_applying', $mapped['code']);
+        $this->assertSame('block', $mapped['severity']);
+        $this->assertTrue($mapped['needsHelp']);
+        $this->assertStringContainsString('paused', strtolower($mapped['labelEn']));
     }
 
     public function test_block_kinds_need_help(): void

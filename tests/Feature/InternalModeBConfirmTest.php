@@ -119,6 +119,65 @@ class InternalModeBConfirmTest extends TestCase
             ->assertJsonPath('refuse_reason', 'low_confidence');
     }
 
+    public function test_accepts_screenshot_and_odd_wording_success(): void
+    {
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'verdict' => 'application_received',
+            'confidence' => 0.9,
+            'matched_phrase' => 'Unterlagen soeben entgegengenommen',
+            'reason' => 'odd wording + screenshot',
+            'refuse_reason' => null,
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake);
+
+        $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->postJson('/api/v1/internal/mode-b/confirm', [
+                'snapshot' => $this->sampleSnapshot([
+                    'page_text' => 'Menü Login — Wir haben Ihre Unterlagen soeben entgegengenommen.',
+                    'screenshot' => $png,
+                    'hints' => [
+                        'submit_clicked' => true,
+                        'form_still_open' => true,
+                        'submit_still_visible' => true,
+                    ],
+                ]),
+            ])
+            ->assertOk()
+            ->assertJsonPath('source', 'ai')
+            ->assertJsonPath('verdict', 'application_received')
+            ->assertJsonPath('matched_phrase', 'Unterlagen soeben entgegengenommen');
+    }
+
+    public function test_screenshot_only_snapshot_is_accepted(): void
+    {
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'verdict' => 'application_received',
+            'confidence' => 0.87,
+            'matched_phrase' => 'success banner',
+            'reason' => 'vision thank-you',
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake);
+
+        $png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->postJson('/api/v1/internal/mode-b/confirm', [
+                'snapshot' => [
+                    'schema_version' => 1,
+                    'page' => ['url' => 'https://jobs.example/done', 'title' => ''],
+                    'page_text' => '',
+                    'screenshot' => $png,
+                    'hints' => ['submit_clicked' => true, 'form_still_open' => false],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('verdict', 'application_received');
+    }
+
     /**
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>

@@ -9,6 +9,8 @@ use App\Jobs\SubmitApplicationJob;
 use App\Models\Application;
 use App\Models\ApplyAttempt;
 use App\Models\SiteIdentity;
+use App\Services\Apply\ApplyInFlightGate;
+use App\Services\Apply\TransitionApplicationOnApplyOutcome;
 use App\Support\ApplyUrlPreference;
 use Illuminate\Support\Facades\DB;
 
@@ -21,6 +23,8 @@ class RetryApplyApplication
     public function __construct(
         private readonly AssertApplicationDocsReadyForModeB $docsReady,
         private readonly ResolveOpenBlockEvents $resolveOpenBlockEvents,
+        private readonly ApplyInFlightGate $inFlightGate = new ApplyInFlightGate,
+        private readonly TransitionApplicationOnApplyOutcome $transition = new TransitionApplicationOnApplyOutcome,
     ) {}
 
     /**
@@ -35,7 +39,7 @@ class RetryApplyApplication
             return ['ok' => false, 'code' => 'application_already_submitted'];
         }
 
-        if ($application->status !== ApplicationStatus::Applying) {
+        if (! in_array($application->status, [ApplicationStatus::Applying, ApplicationStatus::Paused], true)) {
             return ['ok' => false, 'code' => 'retry_apply_wrong_status'];
         }
 
@@ -71,6 +75,11 @@ class RetryApplyApplication
             return ['ok' => false, 'code' => 'site_not_ready'];
         }
 
+        // Global single-flight: do not resume many paused apps into applying at once.
+        if (! $this->inFlightGate->tryAcquire($application->id)) {
+            return ['ok' => false, 'code' => ApplyInFlightGate::DENY_CODE];
+        }
+
         DB::transaction(function () use ($application, $identity): void {
             $this->resolveOpenBlockEvents->forApplication((int) $application->id);
 
@@ -79,6 +88,9 @@ class RetryApplyApplication
                 $identity->save();
             }
         });
+
+        // Claim only accepts applying — resume before dispatch.
+        $this->transition->resumeForRetry($application);
 
         SubmitApplicationJob::dispatch($application->id);
 

@@ -76,6 +76,31 @@ class BuildModeBResumePayloadTest extends TestCase
         $this->assertTrue($resume['submit_clicked']);
     }
 
+    public function test_confirm_only_when_confirmation_ambiguous(): void
+    {
+        $application = $this->makeApplication();
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'confirmation_ambiguous',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'answers_all' => [
+                    ['field_id' => 'email', 'status' => 'mapped', 'value' => 'a@b.test'],
+                ],
+                'steps' => [
+                    ['step' => 1, 'action' => 'final_submit', 'url' => 'https://karriere.example.test/apply'],
+                ],
+            ],
+        ]);
+
+        $resume = (new BuildModeBResumePayload)->forApplication($application);
+
+        $this->assertNotNull($resume);
+        $this->assertSame('confirm_only', $resume['mode']);
+        $this->assertTrue($resume['submit_clicked']);
+    }
+
     public function test_cold_starts_after_exhausted_confirm_only_loop(): void
     {
         $application = $this->makeApplication();
@@ -89,6 +114,29 @@ class BuildModeBResumePayloadTest extends TestCase
                     'enabled' => true,
                     'mode' => 'confirm_only',
                     'from_attempt_id' => 99,
+                    'submit_guard' => true,
+                ],
+                'answers_all' => [],
+                'steps' => [],
+            ],
+        ]);
+
+        $this->assertNull((new BuildModeBResumePayload)->forApplication($application));
+    }
+
+    public function test_cold_starts_after_exhausted_confirm_only_ambiguous(): void
+    {
+        $application = $this->makeApplication();
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Retryable,
+            'stop_reason' => 'confirmation_ambiguous',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'resume' => [
+                    'enabled' => true,
+                    'mode' => 'confirm_only',
+                    'from_attempt_id' => 101,
                     'submit_guard' => true,
                 ],
                 'answers_all' => [],

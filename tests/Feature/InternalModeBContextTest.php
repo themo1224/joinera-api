@@ -188,6 +188,54 @@ class InternalModeBContextTest extends TestCase
         $this->assertArrayNotHasKey('resume', $response->json());
     }
 
+    public function test_uses_arbeitsagentur_identity_for_recruiting_apply_url_when_application_site_is_azubiyo(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'BA Candidate',
+            'email' => 'ba.login@example.test',
+        ]);
+
+        MailboxIdentity::factory()->ready()->for($user)->create([
+            'address' => 'ba.apply@gmx.de',
+            'password' => 'secret-mailbox-password',
+        ]);
+
+        $listing = Listing::factory()->forSource('azubiyo')->create([
+            'url' => 'https://www.azubiyo.de/stellen/ba-portal/1',
+            'apply_url' => 'https://recruiting.arbeitsagentur.de/ba-karriere/stellensuche/index.html#/posting/56470094',
+        ]);
+
+        SiteIdentity::factory()->for($user)->healthy()->create([
+            'site' => 'azubiyo',
+            'site_login' => 'cand@azubiyo.test',
+            'secret' => 'azubiyo-secret',
+            'paused' => false,
+        ]);
+
+        SiteIdentity::factory()->for($user)->healthy()->create([
+            'site' => 'arbeitsagentur.de',
+            'site_login' => 'ba.portal@example.test',
+            'secret' => 'ba-portal-secret',
+            'paused' => false,
+        ]);
+
+        $application = Application::factory()
+            ->for($user)
+            ->for($listing)
+            ->create([
+                'site' => 'azubiyo',
+                'status' => ApplicationStatus::Applying,
+            ]);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->getJson('/api/v1/internal/mode-b/applications/'.$application->id)
+            ->assertOk()
+            ->assertJsonPath('site_id', 'azubiyo')
+            ->assertJsonPath('site_login', 'ba.portal@example.test')
+            ->assertJsonPath('site_secret', 'ba-portal-secret')
+            ->assertJsonPath('apply_target', 'company');
+    }
+
     public function test_company_context_survives_undecryptable_site_secret(): void
     {
         $application = $this->makeApplicationWithArtifacts();

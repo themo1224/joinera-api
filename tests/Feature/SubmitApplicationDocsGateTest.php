@@ -51,7 +51,7 @@ class SubmitApplicationDocsGateTest extends TestCase
         $this->runJob($application->id);
 
         $application->refresh();
-        $this->assertSame(ApplicationStatus::Applying, $application->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->status);
 
         $attempt = ApplyAttempt::query()->where('application_id', $application->id)->first();
         $this->assertNotNull($attempt);
@@ -68,7 +68,7 @@ class SubmitApplicationDocsGateTest extends TestCase
         $this->runJob($application->id);
 
         $application->refresh();
-        $this->assertSame(ApplicationStatus::Applying, $application->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->status);
 
         $attempt = ApplyAttempt::query()->where('application_id', $application->id)->first();
         $this->assertNotNull($attempt);
@@ -85,7 +85,7 @@ class SubmitApplicationDocsGateTest extends TestCase
         $this->runJob($application->id);
 
         $application->refresh();
-        $this->assertSame(ApplicationStatus::Applying, $application->status);
+        $this->assertSame(ApplicationStatus::Paused, $application->status);
 
         $attempt = ApplyAttempt::query()->where('application_id', $application->id)->first();
         $this->assertNotNull($attempt);

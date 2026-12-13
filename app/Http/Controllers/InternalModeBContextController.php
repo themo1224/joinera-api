@@ -33,12 +33,9 @@ class InternalModeBContextController extends Controller
             'user.profileDocumentAssets',
         ]);
 
-        $identity = SiteIdentity::query()
-            ->where('user_id', $application->user_id)
-            ->where('site', $application->site)
-            ->where('paused', false)
-            ->orderByDesc('id')
-            ->first();
+        $applyUrl = $application->listing?->apply_url ?? $application->listing?->url;
+
+        $identity = $this->resolveSiteIdentity($application, $applyUrl);
 
         $base = rtrim((string) $request->getSchemeAndHttpHost(), '/');
         $prefix = $base.'/api/v1/internal/mode-b/applications/'.$application->id;
@@ -61,8 +58,6 @@ class InternalModeBContextController extends Controller
         if ($listingTitle !== '') {
             $candidate['listing_title'] = $listingTitle;
         }
-
-        $applyUrl = $application->listing?->apply_url ?? $application->listing?->url;
         $source = (string) ($application->site ?: $application->listing?->source ?: '');
         $applyTarget = ApplyUrlPreference::applyTarget($source, $applyUrl);
 
@@ -89,6 +84,7 @@ class InternalModeBContextController extends Controller
                 'passport' => $this->profileDocMeta($application, DocumentAssetKind::Passport, $prefix),
                 'language_cert' => $this->profileDocMeta($application, DocumentAssetKind::LanguageCert, $prefix),
                 'education_cert' => $this->profileDocMeta($application, DocumentAssetKind::EducationCert, $prefix),
+                'photo' => $this->profileDocMeta($application, DocumentAssetKind::Photo, $prefix),
             ],
         ];
 
@@ -227,6 +223,52 @@ class InternalModeBContextController extends Controller
             'url' => $prefix.'/artifacts/'.$kind->value,
             'filename' => $filename,
         ];
+    }
+
+    /**
+     * Prefer portal credentials for the apply host (e.g. recruiting.arbeitsagentur.de → arbeitsagentur.de).
+     */
+    private function resolveSiteIdentity(Application $application, ?string $applyUrl): ?SiteIdentity
+    {
+        $userId = (int) $application->user_id;
+        /** @var list<string> $siteKeys */
+        $siteKeys = [];
+
+        $host = $this->applyUrlHost($applyUrl);
+        if ($host !== null && ($host === 'arbeitsagentur.de' || str_ends_with($host, '.arbeitsagentur.de'))) {
+            $siteKeys[] = 'arbeitsagentur.de';
+        }
+
+        $applicationSite = trim((string) $application->site);
+        if ($applicationSite !== '' && ! in_array($applicationSite, $siteKeys, true)) {
+            $siteKeys[] = $applicationSite;
+        }
+
+        foreach ($siteKeys as $site) {
+            $identity = SiteIdentity::query()
+                ->where('user_id', $userId)
+                ->where('site', $site)
+                ->where('paused', false)
+                ->orderByDesc('id')
+                ->first();
+
+            if ($identity !== null) {
+                return $identity;
+            }
+        }
+
+        return null;
+    }
+
+    private function applyUrlHost(?string $applyUrl): ?string
+    {
+        if ($applyUrl === null || trim($applyUrl) === '') {
+            return null;
+        }
+
+        $host = strtolower((string) parse_url($applyUrl, PHP_URL_HOST));
+
+        return $host !== '' ? $host : null;
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\Role;
 use App\Http\Requests\ListApplicationsRequest;
 use App\Models\Application;
+use App\Services\BulkRetryApplicationsByStopReason;
 use App\Services\BuildApplicationOpsItem;
 use App\Services\ManualCompleteApplication;
 use App\Services\RetryApplyApplication;
@@ -16,6 +17,7 @@ class StaffApplicationController extends Controller
     public function __construct(
         private readonly BuildApplicationOpsItem $buildApplicationOpsItem,
         private readonly RetryApplyApplication $retryApplyApplication,
+        private readonly BulkRetryApplicationsByStopReason $bulkRetryApplicationsByStopReason,
         private readonly ManualCompleteApplication $manualCompleteApplication,
     ) {}
 
@@ -98,6 +100,25 @@ class StaffApplicationController extends Controller
         return response()->json($this->buildApplicationOpsItem->handle($application));
     }
 
+    public function bulkRetryApply(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'stopReason' => ['required', 'string', 'max:255'],
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $result = $this->bulkRetryApplicationsByStopReason->handle(
+            $validated['stopReason'],
+            isset($validated['limit']) ? (int) $validated['limit'] : null,
+        );
+
+        return response()->json([
+            'success' => true,
+            'queued' => $result['queued'],
+            'failed' => $result['failed'],
+        ], 202);
+    }
+
     public function retryApply(Application $application): JsonResponse
     {
         $application->loadMissing(['user']);
@@ -113,11 +134,12 @@ class StaffApplicationController extends Controller
         if (! $result['ok']) {
             $messages = [
                 'application_already_submitted' => 'Application is already submitted.',
-                'retry_apply_wrong_status' => 'Apply can only be retried while status is applying.',
+                'retry_apply_wrong_status' => 'Apply can only be retried while status is applying or paused.',
                 'apply_in_progress' => 'An apply attempt is already in progress.',
                 'docs_not_ready' => 'Documents are not ready for Mode B apply.',
                 'profile_not_approved' => 'Applicant profile is not approved.',
                 'site_not_ready' => 'No healthy site identity for this application.',
+                'serial_apply_busy' => 'Another application is already applying; wait for submitted or a red stop, then retry.',
             ];
 
             return response()->json([

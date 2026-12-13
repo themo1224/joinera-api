@@ -87,6 +87,25 @@ class StaffApplicationManualCompleteTest extends TestCase
             ->assertJsonPath('application.lastAttemptKind', 'hard_fail');
     }
 
+    public function test_staff_can_manual_complete_from_paused(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeApplyingApplication();
+        $application->status = ApplicationStatus::Paused;
+        $application->save();
+
+        ApplyAttempt::factory()->hardFail()->create([
+            'application_id' => $application->id,
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/applications/'.$application->id.'/manual-complete')
+            ->assertOk()
+            ->assertJsonPath('application.status', 'submitted');
+
+        $this->assertSame(ApplicationStatus::Submitted, $application->fresh()->status);
+    }
+
     public function test_manual_complete_is_idempotent_when_already_submitted(): void
     {
         $staff = User::factory()->staff()->create();

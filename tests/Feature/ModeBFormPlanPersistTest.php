@@ -8,6 +8,7 @@ use App\Enums\ApplyAttemptKind;
 use App\Enums\ApprovalStatus;
 use App\Jobs\SubmitApplicationJob;
 use App\Models\Application;
+use App\Support\MissingInfoProfileTargets;
 use App\Models\ApplyAttempt;
 use App\Models\BlockEvent;
 use App\Models\DocArtifact;
@@ -156,6 +157,8 @@ class ModeBFormPlanPersistTest extends TestCase
         $this->assertSame('telefon', $attempt->form_plan['missing'][0]['field_id'] ?? null);
 
         // Milestone 2 — auto-pause via open missing_info BlockEvent (idempotent).
+        $application->refresh();
+        $this->assertSame(ApplicationStatus::Paused, $application->status);
         $this->assertSame(
             1,
             BlockEvent::query()
@@ -175,6 +178,54 @@ class ModeBFormPlanPersistTest extends TestCase
                 ->count(),
             'second missing_info hard_fail must not duplicate open BlockEvent',
         );
+        $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
+    }
+
+    public function test_live_missing_info_labels_still_open_one_block(): void
+    {
+        config(['joinera.queues.apply' => 'apply']);
+
+        $stop = 'missing_info:Mobil|Betreff*|antworten[298]';
+        $labels = MissingInfoProfileTargets::labelsFromStopReason($stop);
+        $this->assertSame(['phone', 'about'], MissingInfoProfileTargets::targetsFor($labels));
+        $this->assertSame(['antworten[298]'], MissingInfoProfileTargets::unmappedLabels($labels));
+
+        $this->app->instance(ModeBBrowserPort::class, new class implements ModeBBrowserPort
+        {
+            public function submit(int $userId, string $siteId, int $applicationId): ModeBBrowserResult
+            {
+                return ModeBBrowserResult::identityMismatch(
+                    'missing_info:Mobil|Betreff*|antworten[298]',
+                    [
+                        'version' => 1,
+                        'ready' => false,
+                        'missing' => [
+                            ['field_id' => 'mobil', 'label' => 'Mobil', 'profile_targets' => ['phone']],
+                            ['field_id' => 'betreff', 'label' => 'Betreff*', 'profile_targets' => ['about']],
+                            ['field_id' => 'antworten_298', 'label' => 'antworten[298]', 'profile_targets' => []],
+                        ],
+                        'answers' => [],
+                    ],
+                );
+            }
+        });
+
+        $application = $this->makeReadyApplication();
+        $this->app->call([new SubmitApplicationJob($application->id), 'handle']);
+
+        $application->refresh();
+        $this->assertSame(ApplicationStatus::Paused, $application->status);
+        $this->assertSame(
+            1,
+            BlockEvent::query()
+                ->where('application_id', $application->id)
+                ->where('observed_kind', BlockEvent::KIND_MISSING_INFO)
+                ->whereNull('resolved_at')
+                ->count(),
+        );
+        $attempt = ApplyAttempt::query()->where('application_id', $application->id)->first();
+        $this->assertNotNull($attempt);
+        $this->assertSame($stop, $attempt->stop_reason);
     }
 
     private function makeReadyApplication(): Application

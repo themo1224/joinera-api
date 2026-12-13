@@ -6,7 +6,10 @@ use App\Contracts\ModeBSubmitAfterDocsReady;
 use App\Enums\ApplyAttemptKind;
 use App\Models\Application;
 use App\Models\ApplyAttempt;
+use App\Services\Apply\ApplyInFlightGate;
+use App\Services\Apply\ApplyRetryCircuitBreaker;
 use App\Services\Apply\ApplySlotLimiter;
+use App\Services\Apply\TransitionApplicationOnApplyOutcome;
 use App\Services\AssertApplicationDocsReadyForModeB;
 use App\Services\ClaimApplyingApplication;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
@@ -64,7 +67,16 @@ class SubmitApplicationJob implements ShouldBeUnique, ShouldQueue
         AssertApplicationDocsReadyForModeB $docsReady,
         ModeBSubmitAfterDocsReady $afterDocsReady,
         ApplySlotLimiter $slotLimiter,
+        TransitionApplicationOnApplyOutcome $transition,
+        ApplyInFlightGate $inFlightGate,
     ): void {
+        // Global single-flight before claim — never open N Playwright sessions.
+        if (! $inFlightGate->tryAcquire($this->applicationId)) {
+            self::dispatch($this->applicationId)->delay(now()->addSeconds($inFlightGate->deferSeconds()));
+
+            return;
+        }
+
         $attempt = $claim->handle($this->applicationId);
         if ($attempt === null) {
             return;
@@ -85,6 +97,7 @@ class SubmitApplicationJob implements ShouldBeUnique, ShouldQueue
             $attempt->kind = ApplyAttemptKind::HardFail;
             $attempt->stop_reason = $gate['stop_reason'];
             $attempt->save();
+            $transition->pause($application);
 
             return;
         }
@@ -92,9 +105,13 @@ class SubmitApplicationJob implements ShouldBeUnique, ShouldQueue
         // Plan 32 — anti-block slot before browser work (inactive layers when config null).
         $slot = $slotLimiter->requestSlot((int) $application->user_id, (string) $application->site);
         if (! $slot['allowed']) {
-            $attempt->kind = ApplyAttemptKind::HardFail;
+            // Auto-defer: keep applying, close this attempt as retryable, re-queue after cooldown.
+            $attempt->kind = ApplyAttemptKind::Retryable;
             $attempt->stop_reason = $slot['code'] ?? ApplySlotLimiter::DENY_CAP;
             $attempt->save();
+
+            $deferSeconds = max(60, (int) config('joinera.apply.slot_defer_seconds', 3600));
+            self::dispatch($this->applicationId)->delay(now()->addSeconds($deferSeconds));
 
             return;
         }
@@ -123,10 +140,24 @@ class SubmitApplicationJob implements ShouldBeUnique, ShouldQueue
             return;
         }
 
+        $stopReason = $this->stopReasonFromFailure($e);
         $attempt->kind = ApplyAttemptKind::Retryable;
-        $attempt->stop_reason = $this->stopReasonFromFailure($e);
+        $attempt->stop_reason = $stopReason;
         $attempt->confirmation_reference = null;
         $attempt->save();
+
+        // Metric #8 — after max tries / crash, escalate repeated same stop_reason to Staff pause.
+        $circuit = app(ApplyRetryCircuitBreaker::class);
+        if (! $circuit->shouldTrip($this->applicationId, $stopReason, includeCurrent: true)) {
+            return;
+        }
+
+        $application = Application::query()->find($this->applicationId);
+        if ($application === null) {
+            return;
+        }
+
+        $circuit->escalateToChallenge($application, $attempt, $stopReason);
     }
 
     private function stopReasonFromFailure(?Throwable $e): string

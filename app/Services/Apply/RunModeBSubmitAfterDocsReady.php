@@ -27,6 +27,9 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
     public function __construct(
         private readonly ModeBBrowserPort $browser,
         private readonly SnapshotApplicationDocsForSend $snapshotDocs,
+        private readonly TransitionApplicationOnApplyOutcome $transition = new TransitionApplicationOnApplyOutcome,
+        private readonly ApplyRetryCircuitBreaker $circuitBreaker = new ApplyRetryCircuitBreaker,
+        private readonly UpgradeListingApplyUrlFromHandoff $upgradeHandoffUrl = new UpgradeListingApplyUrlFromHandoff,
     ) {}
 
     public function handle(Application $application, ApplyAttempt $attempt): void
@@ -43,11 +46,11 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
             (int) $application->id,
         );
 
-            match ($result->outcome) {
+        match ($result->outcome) {
             ModeBBrowserOutcome::Success => $this->markSubmitted($application, $attempt, $result),
             ModeBBrowserOutcome::IdentityMismatch => $this->markIdentityMismatch($application, $attempt, $result),
             ModeBBrowserOutcome::Challenge => $this->markChallenge($application, $attempt, $result),
-            ModeBBrowserOutcome::Retryable => $this->markRetryable($attempt, $result),
+            ModeBBrowserOutcome::Retryable => $this->markRetryable($attempt, $result, $application),
         };
     }
 
@@ -83,6 +86,8 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
             }
             $attempt->save();
 
+            $this->maybeUpgradeListingApplyUrl($application, $result->formPlan);
+
             $application->refresh();
         });
 
@@ -112,10 +117,14 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
         }
         $attempt->save();
 
+        $this->maybeUpgradeListingApplyUrl($application, $result->formPlan);
+
         // Milestone 2 — auto-pause queue item until Staff fills candidate profile (no SiteIdentity pause).
         if (str_starts_with(strtolower((string) $attempt->stop_reason), 'missing_info:')) {
             $this->openMissingInfoBlock($application);
         }
+
+        $this->transition->pause($application);
     }
 
     /**
@@ -161,6 +170,8 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
             }
             $attempt->save();
 
+            $this->maybeUpgradeListingApplyUrl($application, $result->formPlan);
+
             // Plan 25 — open pause = resolved_at null (works without board SiteIdentity).
             $block = BlockEvent::query()->create([
                 'user_id' => $application->user_id,
@@ -179,6 +190,8 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
                 ->update(['paused' => true]);
         });
 
+        $this->transition->pause($application);
+
         RecordApplyChallengeAlert::dispatch(
             (int) $application->user_id,
             (string) $application->site,
@@ -188,8 +201,32 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
         );
     }
 
-    private function markRetryable(ApplyAttempt $attempt, ModeBBrowserResult $result): void
-    {
+    private function markRetryable(
+        ApplyAttempt $attempt,
+        ModeBBrowserResult $result,
+        Application $application,
+    ): void {
+        // Captcha / solver-not-configured is Staff-visible pause, not a soft retry loop.
+        if (TransitionApplicationOnApplyOutcome::isCaptchaPauseReason($result->detail)) {
+            $this->markChallenge($application, $attempt, $result);
+
+            return;
+        }
+
+        $detail = (string) ($result->detail ?? 'mode_b_retryable');
+
+        // Metric #8 — N consecutive same stop_reason → challenge + BlockEvent (no endless applying).
+        if ($this->circuitBreaker->shouldTrip((int) $application->id, $detail, includeCurrent: false)) {
+            $this->circuitBreaker->escalateToChallenge(
+                $application,
+                $attempt,
+                $detail,
+                is_array($result->formPlan) ? $result->formPlan : null,
+            );
+
+            return;
+        }
+
         $attempt->kind = ApplyAttemptKind::Retryable;
         $attempt->stop_reason = $result->detail;
         $attempt->confirmation_reference = null;
@@ -199,7 +236,23 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
         }
         $attempt->save();
 
-        throw new ModeBRetryableException($result->detail ?? 'mode_b_retryable');
+        $this->maybeUpgradeListingApplyUrl($application, $result->formPlan);
+
+        throw new ModeBRetryableException($detail);
+    }
+
+    /**
+     * Phase 3 — never throw from handoff upgrade; fail-closed preference rules apply.
+     *
+     * @param  array<string, mixed>|null  $formPlan
+     */
+    private function maybeUpgradeListingApplyUrl(Application $application, ?array $formPlan): void
+    {
+        try {
+            $this->upgradeHandoffUrl->handle($application, $formPlan);
+        } catch (\Throwable) {
+            // Listing upgrade must not break apply outcome persistence.
+        }
     }
 
     /**
@@ -229,6 +282,10 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
 
         if (in_array($raw, [BlockEvent::KIND_COOKIE_WALL, 'cookie', 'cookie-wall'], true)) {
             return BlockEvent::KIND_COOKIE_WALL;
+        }
+
+        if (in_array($raw, [BlockEvent::KIND_SITE_BLOCKER, 'site-blocker', 'blocker'], true)) {
+            return BlockEvent::KIND_SITE_BLOCKER;
         }
 
         if (

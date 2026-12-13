@@ -57,6 +57,35 @@ class StaffApplicationRetryApplyTest extends TestCase
         });
     }
 
+    public function test_staff_can_retry_from_paused_and_status_returns_to_applying(): void
+    {
+        Queue::fake([SubmitApplicationJob::class]);
+
+        $staff = User::factory()->staff()->create();
+        $application = $this->makeRetryableApplication(status: ApplicationStatus::Paused);
+
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::Challenge,
+            'stop_reason' => 'captcha',
+        ]);
+
+        BlockEvent::query()->create([
+            'user_id' => $application->user_id,
+            'site' => $application->site,
+            'application_id' => $application->id,
+            'observed_kind' => BlockEvent::KIND_CAPTCHA,
+            'resolved_at' => null,
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/applications/'.$application->id.'/retry-apply')
+            ->assertStatus(202);
+
+        $this->assertSame(ApplicationStatus::Applying, $application->fresh()->status);
+        Queue::assertPushed(SubmitApplicationJob::class);
+    }
+
     public function test_retry_apply_unpauses_site_identity(): void
     {
         Queue::fake([SubmitApplicationJob::class]);

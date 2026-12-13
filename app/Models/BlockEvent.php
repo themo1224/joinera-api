@@ -29,6 +29,9 @@ class BlockEvent extends Model
     /** Plan 25 — undismissable cookie/CMP overlay. */
     public const KIND_COOKIE_WALL = 'cookie_wall';
 
+    /** Dynamic agent — AI/heuristic declared a non-specific company-site blocker. */
+    public const KIND_SITE_BLOCKER = 'site_blocker';
+
     /** Milestone 2 — required candidate fields missing; Staff must fill profile then retry. */
     public const KIND_MISSING_INFO = 'missing_info';
 

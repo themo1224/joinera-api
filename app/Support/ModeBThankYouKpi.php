@@ -99,6 +99,15 @@ class ModeBThankYouKpi
         $softgardenCount = $softgardenEligible->count();
         $softgardenRate = $softgardenCount > 0 ? round($softgardenSuccesses / $softgardenCount, 4) : null;
 
+        $sfEligible = $eligible->filter(
+            fn (ApplyAttempt $attempt): bool => $this->resolveAts($attempt) === AtsHintFromUrl::BUCKET_SUCCESSFACTORS
+        )->values();
+        $sfSuccesses = $sfEligible
+            ->filter(fn (ApplyAttempt $attempt): bool => $this->isThankYouSuccess($attempt))
+            ->count();
+        $sfCount = $sfEligible->count();
+        $sfRate = $sfCount > 0 ? round($sfSuccesses / $sfCount, 4) : null;
+
         return [
             'windowDays' => $windowDays,
             'eligibleAttempts' => $eligibleCount,
@@ -117,6 +126,14 @@ class ModeBThankYouKpi
                 'eligibleThankYouRate' => $softgardenRate,
                 'topStopReasons' => $this->topStopReasons($softgardenEligible),
                 'meetsStretchTarget' => $softgardenCount > 0 ? ($softgardenRate !== null && $softgardenRate >= 0.8) : null,
+            ],
+            // Phase 6 — SuccessFactors tile parity with Softgarden slice.
+            'successfactorsSlice' => [
+                'eligibleAttempts' => $sfCount,
+                'thankYouSuccesses' => $sfSuccesses,
+                'eligibleThankYouRate' => $sfRate,
+                'topStopReasons' => $this->topStopReasons($sfEligible),
+                'meetsStretchTarget' => $sfCount > 0 ? ($sfRate !== null && $sfRate >= 0.7) : null,
             ],
             'plan43Signals' => $this->plan43Signals($eligible),
             'staffResidual' => $this->staffResidual($eligible, $eligibleCount),
@@ -400,7 +417,9 @@ class ModeBThankYouKpi
      *     resumeMidFlow: int,
      *     resumeConfirmOnly: int,
      *     softgardenCvNotReady: int,
-     *     confirmationNotFound: int
+     *     confirmationNotFound: int,
+     *     formStillOpen: int,
+     *     confirmationAmbiguous: int
      * }
      */
     private function plan43Signals(Collection $eligible): array
@@ -411,6 +430,8 @@ class ModeBThankYouKpi
         $resumeConfirmOnly = 0;
         $cvNotReady = 0;
         $confirmationNotFound = 0;
+        $formStillOpen = 0;
+        $confirmationAmbiguous = 0;
 
         foreach ($eligible as $attempt) {
             $plan = is_array($attempt->form_plan) ? $attempt->form_plan : [];
@@ -437,6 +458,12 @@ class ModeBThankYouKpi
             if ($stop === 'confirmation_not_found') {
                 $confirmationNotFound++;
             }
+            if ($stop === 'form_still_open') {
+                $formStillOpen++;
+            }
+            if ($stop === 'confirmation_ambiguous') {
+                $confirmationAmbiguous++;
+            }
         }
 
         return [
@@ -446,6 +473,8 @@ class ModeBThankYouKpi
             'resumeConfirmOnly' => $resumeConfirmOnly,
             'softgardenCvNotReady' => $cvNotReady,
             'confirmationNotFound' => $confirmationNotFound,
+            'formStillOpen' => $formStillOpen,
+            'confirmationAmbiguous' => $confirmationAmbiguous,
         ];
     }
 

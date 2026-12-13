@@ -60,6 +60,13 @@ class ApplicationFactory extends Factory
         ]);
     }
 
+    public function paused(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'status' => ApplicationStatus::Paused,
+        ]);
+    }
+
     public function submitted(): static
     {
         return $this->state(fn (array $attributes) => [

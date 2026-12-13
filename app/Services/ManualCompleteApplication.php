@@ -47,7 +47,7 @@ class ManualCompleteApplication
             ];
         }
 
-        if ($application->status !== ApplicationStatus::Applying) {
+        if (! in_array($application->status, [ApplicationStatus::Applying, ApplicationStatus::Paused], true)) {
             return ['ok' => false, 'code' => 'not_eligible'];
         }
 
@@ -63,7 +63,8 @@ class ManualCompleteApplication
                 return;
             }
 
-            if ($locked->status !== ApplicationStatus::Applying || ! $this->isEligible($locked)) {
+            if (! in_array($locked->status, [ApplicationStatus::Applying, ApplicationStatus::Paused], true)
+                || ! $this->isEligible($locked)) {
                 return;
             }
 
@@ -116,7 +117,7 @@ class ManualCompleteApplication
 
     public function isEligible(Application $application): bool
     {
-        if ($application->status !== ApplicationStatus::Applying) {
+        if (! in_array($application->status, [ApplicationStatus::Applying, ApplicationStatus::Paused], true)) {
             return false;
         }
 

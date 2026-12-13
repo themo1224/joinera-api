@@ -40,6 +40,9 @@ class RecordApplyChallengeAlert implements ShouldQueue
             BlockEvent::KIND_TWO_FACTOR => 'two-factor / code wall',
             BlockEvent::KIND_LOGIN_WALL => 'login wall',
             BlockEvent::KIND_COOKIE_WALL => 'cookie wall',
+            BlockEvent::KIND_SITE_BLOCKER => 'site blocker',
+            'agent_stuck' => 'agent stuck',
+            'agent_budget_exhausted' => 'AI budget exhausted',
             default => 'CAPTCHA',
         };
 

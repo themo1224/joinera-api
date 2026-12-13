@@ -136,6 +136,64 @@ class InternalModeBStepNavTest extends TestCase
             ->assertJsonPath('confidence', 0.9);
     }
 
+    public function test_entry_mode_with_screenshot_sends_image_and_returns_next(): void
+    {
+        $captured = ['system' => null, 'user' => null, 'has_image' => false];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string, user: mixed, has_image: bool} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                    if (($message['role'] ?? null) === 'user') {
+                        $this->captured['user'] = $message['content'];
+                        if (is_array($message['content'])) {
+                            foreach ($message['content'] as $part) {
+                                if (is_array($part) && ($part['type'] ?? null) === 'image_url') {
+                                    $this->captured['has_image'] = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'next',
+                        'confidence' => 0.91,
+                        'control_id' => 'c0',
+                        'click' => ['strategy' => 'text', 'text' => 'Hier bewerben'],
+                        'reason' => 'entry cta from screenshot',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['hints']['entry_mode'] = true;
+        $snapshot['controls'][0]['text'] = 'Hier bewerben';
+        $snapshot['screenshot'] = 'data:image/jpeg;base64,'.base64_encode('fake-jpeg-bytes');
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('next', $result['action']);
+        $this->assertSame('c0', $result['control_id']);
+        $this->assertTrue($captured['has_image']);
+        $this->assertNotNull($captured['system']);
+        $this->assertStringContainsString('Entry CTA mode', (string) $captured['system']);
+        $this->assertStringContainsString('Hier bewerben', (string) $captured['system']);
+    }
+
     public function test_stuck_hint_adds_recovery_rules_and_keeps_page_text(): void
     {
         $captured = ['system' => null, 'user' => null];
@@ -200,6 +258,209 @@ class InternalModeBStepNavTest extends TestCase
         $this->assertStringContainsString('page_text', (string) $captured['user']);
         $this->assertStringContainsString('No CV required', (string) $captured['user']);
         $this->assertStringContainsString('"stuck":true', (string) $captured['user']);
+    }
+
+    public function test_successfactors_settle_mode_prefers_manual_apply_over_login(): void
+    {
+        $captured = ['system' => null, 'has_image' => false];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string, has_image: bool} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                    if (($message['role'] ?? null) === 'user' && is_array($message['content'] ?? null)) {
+                        foreach ($message['content'] as $part) {
+                            if (is_array($part) && ($part['type'] ?? null) === 'image_url') {
+                                $this->captured['has_image'] = true;
+                            }
+                        }
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'next',
+                        'confidence' => 0.92,
+                        'control_id' => 'c1',
+                        'click' => ['strategy' => 'text', 'text' => 'Apply Manually'],
+                        'reason' => 'sf settle open wizard',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['page']['url_host'] = 'career5.successfactors.eu';
+        $snapshot['hints']['successfactors_settle_mode'] = true;
+        $snapshot['controls'] = [
+            [
+                'id' => 'c0',
+                'tag' => 'button',
+                'role' => 'button',
+                'type' => 'button',
+                'testid' => null,
+                'name_attr' => null,
+                'text' => 'Sign In',
+                'aria_label' => null,
+                'classes' => [],
+                'disabled' => false,
+                'visible' => true,
+            ],
+            [
+                'id' => 'c1',
+                'tag' => 'button',
+                'role' => 'button',
+                'type' => 'button',
+                'testid' => null,
+                'name_attr' => null,
+                'text' => 'Apply Manually',
+                'aria_label' => null,
+                'classes' => [],
+                'disabled' => false,
+                'visible' => true,
+            ],
+        ];
+        $snapshot['screenshot'] = 'data:image/jpeg;base64,'.base64_encode('fake-sf-jpeg');
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('next', $result['action']);
+        $this->assertSame('c1', $result['control_id']);
+        $this->assertTrue($captured['has_image']);
+        $this->assertNotNull($captured['system']);
+        $this->assertStringContainsString('SuccessFactors settle mode', (string) $captured['system']);
+        $this->assertStringContainsString('Apply manually', (string) $captured['system']);
+        $this->assertStringContainsString('NEVER choose Log in', (string) $captured['system']);
+        $this->assertStringContainsString('dead_shell', (string) $captured['system']);
+    }
+
+    public function test_workday_settle_mode_prefers_apply_manually_and_vision(): void
+    {
+        $captured = ['system' => null, 'has_image' => false];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string, has_image: bool} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                    if (($message['role'] ?? null) === 'user' && is_array($message['content'] ?? null)) {
+                        foreach ($message['content'] as $part) {
+                            if (is_array($part) && ($part['type'] ?? null) === 'image_url') {
+                                $this->captured['has_image'] = true;
+                            }
+                        }
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'next',
+                        'confidence' => 0.91,
+                        'control_id' => 'c1',
+                        'click' => ['strategy' => 'text', 'text' => 'Apply Manually'],
+                        'reason' => 'workday settle open form',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['page']['url_host'] = 'lindtspruengli.wd103.myworkdayjobs.com';
+        $snapshot['hints']['workday_settle_mode'] = true;
+        $snapshot['controls'] = [
+            [
+                'id' => 'c0',
+                'tag' => 'button',
+                'role' => 'button',
+                'type' => 'button',
+                'testid' => null,
+                'name_attr' => null,
+                'text' => 'Sign In',
+                'aria_label' => null,
+                'classes' => [],
+                'disabled' => false,
+                'visible' => true,
+            ],
+            [
+                'id' => 'c1',
+                'tag' => 'button',
+                'role' => 'button',
+                'type' => 'button',
+                'testid' => null,
+                'name_attr' => null,
+                'text' => 'Apply Manually',
+                'aria_label' => null,
+                'classes' => [],
+                'disabled' => false,
+                'visible' => true,
+            ],
+        ];
+        $snapshot['screenshot'] = 'data:image/jpeg;base64,'.base64_encode('fake-wd-jpeg');
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('next', $result['action']);
+        $this->assertSame('c1', $result['control_id']);
+        $this->assertTrue($captured['has_image']);
+        $this->assertNotNull($captured['system']);
+        $this->assertStringContainsString('Workday settle mode', (string) $captured['system']);
+        $this->assertStringContainsString('Apply Manually', (string) $captured['system']);
+        $this->assertStringContainsString('dead_shell', (string) $captured['system']);
+    }
+
+    public function test_settle_none_preserves_login_and_dead_shell_refuse(): void
+    {
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'action' => 'none',
+            'confidence' => 0.9,
+            'control_id' => null,
+            'reason' => 'login only',
+            'refuse_reason' => 'login',
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['hints']['workday_settle_mode'] = true;
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('none', $result['action']);
+        $this->assertSame('login', $result['refuse_reason']);
+
+        $fake2 = new FakeLlmClient;
+        $fake2->queueContent(json_encode([
+            'action' => 'none',
+            'confidence' => 0.85,
+            'control_id' => null,
+            'reason' => 'blank chrome',
+            'refuse_reason' => 'dead_shell',
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake2);
+
+        $result2 = app(SuggestModeBStepNav::class)->handle($snapshot);
+        $this->assertSame('dead_shell', $result2['refuse_reason']);
     }
 
     /**

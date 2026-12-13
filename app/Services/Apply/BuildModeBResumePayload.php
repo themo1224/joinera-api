@@ -186,6 +186,8 @@ final class BuildModeBResumePayload
         $exhaustStops =
             $stop === 'confirmation_not_found'
             || Str::startsWith($stop, 'confirmation_not_found:')
+            || $stop === 'confirmation_ambiguous'
+            || Str::startsWith($stop, 'confirmation_ambiguous:')
             || $stop === 'form_still_open'
             || Str::startsWith($stop, 'form_still_open:')
             || $stop === 'form_validation'

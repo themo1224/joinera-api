@@ -23,6 +23,8 @@ final class AiTask
 
     public const MODE_B_CONFIRM = 'mode_b_confirm';
 
+    public const MODE_B_SCENE = 'mode_b_scene';
+
     /**
      * @return list<string>
      */
@@ -37,6 +39,7 @@ final class AiTask
             self::MODE_B_FORM_MAP,
             self::MODE_B_UNEXPECTED_CONTROLS,
             self::MODE_B_CONFIRM,
+            self::MODE_B_SCENE,
         ];
     }
 }

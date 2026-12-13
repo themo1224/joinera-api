@@ -6,6 +6,8 @@ use App\Casts\StringListCast;
 use App\Models\Profile;
 use App\Support\AvailabilitySeasons;
 use App\Support\DateOfBirthPlausibility;
+use App\Support\GermanBundesland;
+use App\Support\SanitizeProfileFreeText;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -28,6 +30,7 @@ class UpdateProfileRequest extends FormRequest
 
     private const LABEL_LISTS = [
         'industry',
+        'province',
     ];
 
     public function authorize(): bool
@@ -47,6 +50,17 @@ class UpdateProfileRequest extends FormRequest
                 $merge[$field] = StringListCast::normalize($raw);
             }
         }
+        if (array_key_exists('province', $merge) || $this->exists('province')) {
+            $raw = $merge['province'] ?? $this->input('province');
+            if (is_array($raw)) {
+                $merge['province'] = array_values(array_map(
+                    static fn (mixed $item): mixed => is_string($item) ? strtoupper(trim($item)) : $item,
+                    $raw,
+                ));
+            } elseif ($raw === null) {
+                $merge['province'] = [];
+            }
+        }
         if ($merge !== []) {
             $this->merge($merge);
         }
@@ -58,8 +72,10 @@ class UpdateProfileRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'industry' => ['sometimes', 'required', 'array', 'min:1', 'max:30'],
+            'industry' => ['sometimes', 'required', 'array', 'min:1', 'max:60'],
             'industry.*' => ['required', 'string', 'min:1', 'max:255'],
+            'province' => ['sometimes', 'nullable', 'array', 'max:16'],
+            'province.*' => ['required', 'string', Rule::in(GermanBundesland::CODES)],
             'language' => ['sometimes', 'required', 'string', 'min:1', 'max:255'],
             'education' => ['sometimes', 'nullable', 'string', 'max:255'],
             'desired_path' => ['sometimes', 'nullable', 'string', Rule::in(Profile::DESIRED_PATHS)],
@@ -79,7 +95,8 @@ class UpdateProfileRequest extends FormRequest
             'education_entries.*.program' => ['nullable', 'string', 'max:255'],
             'education_entries.*.start' => ['nullable', 'string', 'max:32'],
             'education_entries.*.end' => ['nullable', 'string', 'max:32'],
-            'education_entries.*.status' => ['nullable', 'string', Rule::in(['completed', 'ongoing'])],
+            // Status/levels are coerced in normalize* — AI ingest may store free-form values.
+            'education_entries.*.status' => ['nullable', 'string', 'max:32'],
             'education_entries.*.grade_note' => ['nullable', 'string', 'max:255'],
             'experiences' => ['sometimes', 'nullable', 'array', 'max:30'],
             'experiences.*.title' => ['nullable', 'string', 'max:255'],
@@ -91,10 +108,10 @@ class UpdateProfileRequest extends FormRequest
             'experiences.*.description' => ['nullable', 'string', 'max:2000'],
             'skills' => ['sometimes', 'nullable', 'array', 'max:50'],
             'skills.*.name' => ['nullable', 'string', 'max:255'],
-            'skills.*.level' => ['nullable', Rule::in(['basic', 'good', 'very_good', '1', '2', '3', '4', '5', 1, 2, 3, 4, 5])],
+            'skills.*.level' => ['nullable', 'string', 'max:64'],
             'languages' => ['sometimes', 'nullable', 'array', 'max:20'],
             'languages.*.language' => ['nullable', 'string', 'max:255'],
-            'languages.*.level' => ['nullable', Rule::in(['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'])],
+            'languages.*.level' => ['nullable', 'string', 'max:32'],
             'driving_licenses' => ['sometimes', 'nullable', 'array', 'max:10'],
             'driving_licenses.*' => ['string', 'max:32'],
             'work_residence_note' => ['sometimes', 'nullable', 'string', 'max:2000'],
@@ -149,6 +166,11 @@ class UpdateProfileRequest extends FormRequest
             $fields[$field] = StringListCast::normalize($this->input($field));
         }
 
+        if (array_key_exists('province', $fields)) {
+            $normalized = GermanBundesland::normalizeList($fields['province']);
+            $fields['province'] = $normalized === [] ? null : $normalized;
+        }
+
         foreach (self::SCALAR_STRINGS as $field) {
             if (! $this->exists($field)) {
                 continue;
@@ -163,6 +185,22 @@ class UpdateProfileRequest extends FormRequest
 
             $trimmed = trim((string) $raw);
             $fields[$field] = $trimmed === '' ? null : $trimmed;
+        }
+
+        if (array_key_exists('about', $fields) || array_key_exists('work_residence_note', $fields)) {
+            $pair = SanitizeProfileFreeText::sanitizePair(
+                array_key_exists('about', $fields) ? $fields['about'] : null,
+                array_key_exists('work_residence_note', $fields) ? $fields['work_residence_note'] : null,
+            );
+            if (array_key_exists('about', $fields)) {
+                $fields['about'] = $pair['about'];
+            }
+            if (array_key_exists('work_residence_note', $fields)) {
+                $fields['work_residence_note'] = $pair['work_residence_note'];
+            } elseif ($pair['work_residence_note'] !== null && array_key_exists('about', $fields)) {
+                // Nationality recovered from junked about — persist on the note field too.
+                $fields['work_residence_note'] = $pair['work_residence_note'];
+            }
         }
 
         if ($this->exists('available_from')) {
@@ -264,13 +302,17 @@ class UpdateProfileRequest extends FormRequest
             if (! is_array($row)) {
                 continue;
             }
+            $status = $this->nullableTrim($row['status'] ?? null);
+            if ($status !== null && ! in_array($status, ['completed', 'ongoing'], true)) {
+                $status = null;
+            }
             $entry = [
                 'level' => $this->nullableTrim($row['level'] ?? null),
                 'institution' => $this->nullableTrim($row['institution'] ?? null),
                 'program' => $this->nullableTrim($row['program'] ?? null),
                 'start' => $this->nullableTrim($row['start'] ?? null),
                 'end' => $this->nullableTrim($row['end'] ?? null),
-                'status' => $this->nullableTrim($row['status'] ?? null),
+                'status' => $status,
                 'grade_note' => $this->nullableTrim($row['grade_note'] ?? null),
             ];
             if ($this->rowHasValue($entry)) {
@@ -345,6 +387,7 @@ class UpdateProfileRequest extends FormRequest
             } else {
                 $level = null;
             }
+            $level = $this->normalizeSkillLevel($level);
             $out[] = ['name' => $name, 'level' => $level];
         }
 
@@ -369,11 +412,88 @@ class UpdateProfileRequest extends FormRequest
             if ($language === null) {
                 continue;
             }
-            $level = $this->nullableTrim($row['level'] ?? null);
+            $level = $this->normalizeLanguageLevel($this->nullableTrim($row['level'] ?? null));
             $out[] = ['language' => $language, 'level' => $level];
         }
 
         return $out;
+    }
+
+    /**
+     * Map free-form / AI skill levels onto the admin enum; unknown → null (keep the skill name).
+     */
+    private function normalizeSkillLevel(?string $level): ?string
+    {
+        if ($level === null) {
+            return null;
+        }
+
+        $allowed = ['basic', 'good', 'very_good', '1', '2', '3', '4', '5'];
+        if (in_array($level, $allowed, true)) {
+            return $level;
+        }
+
+        $key = strtolower(str_replace(['-', ' '], '_', $level));
+        $aliases = [
+            'beginner' => 'basic',
+            'elementary' => 'basic',
+            'grundkenntnisse' => 'basic',
+            'anfaenger' => 'basic',
+            'anfänger' => 'basic',
+            'intermediate' => 'good',
+            'average' => 'good',
+            'gut' => 'good',
+            'mittel' => 'good',
+            'advanced' => 'very_good',
+            'expert' => 'very_good',
+            'fluent' => 'very_good',
+            'sehr_gut' => 'very_good',
+            'sehrgut' => 'very_good',
+            'excellent' => 'very_good',
+        ];
+
+        return $aliases[$key] ?? null;
+    }
+
+    /**
+     * Map free-form / AI language levels onto CEFR / native; unknown → null.
+     */
+    private function normalizeLanguageLevel(?string $level): ?string
+    {
+        if ($level === null) {
+            return null;
+        }
+
+        $allowed = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
+        if (in_array($level, $allowed, true)) {
+            return $level;
+        }
+
+        $upper = strtoupper(trim($level));
+        if (in_array($upper, ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'], true)) {
+            return $upper;
+        }
+
+        $key = strtolower(str_replace(['-', ' '], '_', $level));
+        $aliases = [
+            'native' => 'native',
+            'muttersprachler' => 'native',
+            'muttersprachlich' => 'native',
+            'mother_tongue' => 'native',
+            'first_language' => 'native',
+            'fluent' => 'C1',
+            'fliessend' => 'C1',
+            'fließend' => 'C1',
+            'advanced' => 'C1',
+            'intermediate' => 'B1',
+            'beginner' => 'A1',
+            'elementary' => 'A2',
+            'basic' => 'A2',
+            'good' => 'B2',
+            'very_good' => 'C1',
+        ];
+
+        return $aliases[$key] ?? null;
     }
 
     /**

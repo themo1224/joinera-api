@@ -41,6 +41,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'residence_city',
     'master_cv_body',
     'date_of_birth',
+    'date_of_birth_source',
+    'date_of_birth_flag',
     'parse_status',
     'user_edited_fields',
     'priorities',
@@ -115,6 +117,7 @@ class Profile extends Model
             'languages' => 'array',
             'driving_licenses' => 'array',
             'date_of_birth' => 'date',
+            'date_of_birth_flag' => 'array',
         ];
     }
 
@@ -348,7 +351,8 @@ class Profile extends Model
 
     /**
      * CV is optional enrichment — completeness is structured profile fields only.
-     * Profile city/province are temporarily unused.
+     * Preferred province list is optional (empty = all provinces).
+     * Legacy preferred city list is unused for completeness.
      */
     public function isComplete(?CvAsset $cvAsset = null): bool
     {
@@ -523,6 +527,7 @@ class Profile extends Model
     {
         return [
             'industry' => $this->industryList(),
+            'province' => $this->provinceList(),
             'language' => $this->language,
             'education' => $this->education,
             'desired_path' => $this->desired_path,
@@ -547,6 +552,8 @@ class Profile extends Model
             // Boolean only — full master CV text is served via staff profile/cv/text.
             'has_master_cv' => is_string($this->master_cv_body) && trim($this->master_cv_body) !== '',
             'date_of_birth' => $this->date_of_birth?->format('Y-m-d'),
+            'date_of_birth_source' => is_string($this->date_of_birth_source) ? $this->date_of_birth_source : null,
+            'date_of_birth_flag' => is_array($this->date_of_birth_flag) ? $this->date_of_birth_flag : null,
             'complete' => $this->isComplete($cvAsset),
             'parse_status' => ($this->parse_status ?? ParseStatus::Unparsed)->value,
             'approval' => ($this->approval ?? ApprovalStatus::Pending)->value,

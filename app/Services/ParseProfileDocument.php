@@ -70,7 +70,16 @@ class ParseProfileDocument
                 $user->save();
             }
 
+            $kind = $asset->kind instanceof DocumentAssetKind
+                ? $asset->kind
+                : DocumentAssetKind::tryFrom((string) $asset->kind);
+            // Passport DOB is applied via Extract/ApplyPassportDateOfBirth (plausibility + source).
+            $skipDob = $kind === DocumentAssetKind::Passport;
+
             foreach ($result->presentStructuredFields() as $field => $value) {
+                if ($skipDob && $field === 'date_of_birth') {
+                    continue;
+                }
                 if ($profile->isFieldEdited($field)) {
                     continue;
                 }
@@ -86,6 +95,9 @@ class ParseProfileDocument
                     continue;
                 }
                 if (is_string($current) && trim($current) !== '') {
+                    continue;
+                }
+                if ($current instanceof \DateTimeInterface) {
                     continue;
                 }
                 $profile->{$field} = $value;

@@ -37,7 +37,7 @@ class ProfileParseTest extends TestCase
             ->assertJsonPath('parse_status', 'parsed')
             ->assertJsonPath('complete', false)
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province');
+            ->assertJsonPath('province', []);
 
         $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/profile')
@@ -117,7 +117,7 @@ class ProfileParseTest extends TestCase
             ->assertJsonPath('industry', ['Healthcare'])
             ->assertJsonPath('parse_status', 'parsed')
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province');
+            ->assertJsonPath('province', []);
     }
 
     public function test_user_with_no_cv_gets_422_and_no_parse_status_change(): void

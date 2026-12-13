@@ -13,13 +13,17 @@ use App\Models\Profile;
 use App\Models\ProfileDocumentAsset;
 use App\Models\User;
 use App\Services\Ai\AiReadiness;
+use App\Services\Documents\ApplyPassportDateOfBirth;
+use App\Services\Documents\ExtractPassportDateOfBirth;
 use App\Services\Documents\IdentityMismatchGuard;
 use App\Services\Documents\Parsers\PassportMrzParser;
 use App\Support\AiTask;
 use App\Support\CvParseResult;
 use App\Support\DateOfBirthPlausibility;
 use App\Support\Documents\DocumentIngestionResult;
+use App\Support\Documents\PassportDobExtraction;
 use App\Support\MergeProfileStructuredLists;
+use App\Support\SanitizeProfileFreeText;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
@@ -36,7 +40,19 @@ class AnalyzeApplicantDocumentsWithAi
         private readonly IdentityMismatchGuard $identityGuard,
         private readonly AiReadiness $aiReadiness,
         private readonly PassportMrzParser $mrzParser = new PassportMrzParser,
+        private readonly ?ExtractPassportDateOfBirth $extractPassportDateOfBirth = null,
+        private readonly ?ApplyPassportDateOfBirth $applyPassportDateOfBirth = null,
     ) {
+    }
+
+    private function passportDobExtractor(): ExtractPassportDateOfBirth
+    {
+        return $this->extractPassportDateOfBirth ?? app(ExtractPassportDateOfBirth::class);
+    }
+
+    private function passportDobApplier(): ApplyPassportDateOfBirth
+    {
+        return $this->applyPassportDateOfBirth ?? app(ApplyPassportDateOfBirth::class);
     }
 
     /**
@@ -140,10 +156,14 @@ class AnalyzeApplicantDocumentsWithAi
         $blocked = ! $guard['ok'];
 
         $slotDetections = $this->summarizeSlotDetections($slotFields);
+        $freeText = SanitizeProfileFreeText::sanitizePair(
+            $this->stringField($merged, 'about'),
+            $this->stringField($merged, 'work_residence_note'),
+        );
 
         $ingestion = new DocumentIngestionResult(
             preferredOccupation: $this->stringField($merged, 'preferred_occupation'),
-            about: $this->stringField($merged, 'about'),
+            about: $freeText['about'],
             education: $this->stringField($merged, 'education'),
             desiredPath: $this->stringField($merged, 'desired_path'),
             educationEntries: $this->arrayField($merged, 'education_entries'),
@@ -171,12 +191,34 @@ class AnalyzeApplicantDocumentsWithAi
                 'slot_detections' => $slotDetections,
                 'field_flags' => $fieldFlags,
             ],
-            workResidenceNote: $this->stringField($merged, 'work_residence_note'),
+            workResidenceNote: $freeText['work_residence_note'],
         );
 
         $result = CvParseResult::fromIngestion($ingestion);
         $profile = $user->ensureProfile();
         $this->applyResult($user, $profile, $result);
+
+        if (! $result->autoApplyBlocked) {
+            $dobFlag = null;
+            foreach ($fieldFlags as $row) {
+                if (($row['field'] ?? null) === 'date_of_birth' && is_array($row)) {
+                    $dobFlag = $row;
+                    break;
+                }
+            }
+            // Only touch DOB provenance when analyze produced a DOB, a flag, or a passport/MRZ source.
+            if ($dateOfBirth !== null || $dobFlag !== null
+                || PassportDobExtraction::isTrustedPassportSource($dobSource)) {
+                $extraction = $this->passportDobExtractor()->fromKnown(
+                    $dateOfBirth,
+                    $dobSource,
+                    is_array($passportMrz) ? $passportMrz : [],
+                    $dobFlag,
+                );
+                $this->passportDobApplier()->apply($profile, $extraction, upgradeWeaker: true, save: false);
+            }
+        }
+
         $profile->parse_status = ParseStatus::Parsed;
         $profile->save();
         $user->save();
@@ -535,6 +577,7 @@ class AnalyzeApplicantDocumentsWithAi
             .'Extract EVERY grounded skill, education entry, and experience supported by the document '
             .'(including skills clearly entailed by job titles/duty bullets). '
             .'Do not invent names, employers, degrees, languages, or dates not supported by the document. '
+            .'Never copy select option lists, UI placeholders like "(nicht ausgewählt)" / "Bitte wählen", or form chrome into about or work_residence_note. '
             .'Leave keys out rather than guessing.'.$mrzHint;
     }
 
@@ -579,7 +622,7 @@ class AnalyzeApplicantDocumentsWithAi
      */
     private function mergeFields(array $base, array $incoming, string $slotLabel): array
     {
-        foreach (['suggested_name', 'name', 'date_of_birth', 'preferred_occupation', 'about', 'education', 'desired_path'] as $key) {
+        foreach (['suggested_name', 'name', 'date_of_birth', 'preferred_occupation', 'about', 'work_residence_note', 'education', 'desired_path'] as $key) {
             if (! isset($incoming[$key]) || ! is_string($incoming[$key]) || trim($incoming[$key]) === '') {
                 continue;
             }
@@ -859,6 +902,10 @@ class AnalyzeApplicantDocumentsWithAi
         }
 
         foreach ($result->presentStructuredFields() as $field => $value) {
+            // DOB is persisted via ApplyPassportDateOfBirth (source + staff protection).
+            if ($field === 'date_of_birth') {
+                continue;
+            }
             $profile->{$field} = $value;
             $replaced[] = $field;
         }

@@ -70,7 +70,10 @@ class StaffDocumentIngestionTest extends TestCase
                 'desired_path' => 'job',
             ])
             ->assertOk()
-            ->assertJsonPath('date_of_birth', '1989-02-08');
+            ->assertJsonPath('date_of_birth', '1989-02-08')
+            ->assertJsonPath('date_of_birth_source', 'manual');
+
+        $this->assertSame('manual', $candidate->fresh()->profile?->date_of_birth_source);
     }
 
     public function test_staff_cannot_patch_future_date_of_birth(): void

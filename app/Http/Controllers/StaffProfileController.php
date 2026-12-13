@@ -23,6 +23,8 @@ use App\Services\CvStorage;
 use App\Services\Docs\ReadProfileMasterCvText;
 use App\Services\Docs\RenderProfileMasterCvPreview;
 use App\Services\Docs\UpdateProfileMasterCvText;
+use App\Services\Documents\ApplyPassportDateOfBirth;
+use App\Services\Documents\ExtractPassportDateOfBirth;
 use App\Services\ParseProfileCv;
 use App\Services\ParseProfileDocument;
 use App\Services\ProfileDocumentStorage;
@@ -35,6 +37,7 @@ class StaffProfileController extends Controller
 {
     private const MATCH_INPUT_FIELDS = [
         'industry',
+        'province',
         'language',
         'education',
         'desired_path',
@@ -52,6 +55,8 @@ class StaffProfileController extends Controller
         private readonly ReadProfileMasterCvText $readMasterCvText,
         private readonly UpdateProfileMasterCvText $updateMasterCvText,
         private readonly RenderProfileMasterCvPreview $renderMasterCvPreview,
+        private readonly ExtractPassportDateOfBirth $extractPassportDateOfBirth,
+        private readonly ApplyPassportDateOfBirth $applyPassportDateOfBirth,
     ) {}
 
     public function show(User $user): JsonResponse
@@ -76,9 +81,24 @@ class StaffProfileController extends Controller
 
         if ($fields !== []) {
             $before = $this->matchInputSnapshot($profile);
+            $dobPatched = array_key_exists('date_of_birth', $fields);
+            $dobValue = $dobPatched ? $fields['date_of_birth'] : null;
+            if ($dobPatched) {
+                unset($fields['date_of_birth']);
+            }
             $profile->fill($fields);
+            if ($dobPatched) {
+                $this->applyPassportDateOfBirth->markManual(
+                    $profile,
+                    is_string($dobValue) ? $dobValue : null,
+                );
+            }
             $profile->syncEducationFromEntriesIfEmpty();
-            $profile->markFieldsEdited(array_keys($fields));
+            $editedKeys = array_keys($fields);
+            if ($dobPatched) {
+                $editedKeys[] = 'date_of_birth';
+            }
+            $profile->markFieldsEdited($editedKeys);
             $profile->save();
 
             if ($before !== $this->matchInputSnapshot($profile)) {
@@ -308,6 +328,16 @@ class StaffProfileController extends Controller
             } catch (CvUnreadableException $e) {
                 $parseError = $e->getMessage();
             }
+        }
+
+        if ($kind === DocumentAssetKind::Passport) {
+            $profile = $user->ensureProfile();
+            $extraction = $this->extractPassportDateOfBirth->fromAsset(
+                $asset,
+                (string) $user->name,
+                withLlm: false,
+            );
+            $this->applyPassportDateOfBirth->apply($profile, $extraction, upgradeWeaker: true);
         }
 
         $user->load(['cvAsset', 'profileDocumentAssets']);

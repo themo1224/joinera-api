@@ -88,6 +88,7 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
         $profile = $result['profile']->fresh();
 
         $this->assertSame('1995-06-15', $profile->date_of_birth?->format('Y-m-d'));
+        $this->assertSame('passport', $profile->date_of_birth_source);
         $this->assertSame([], $result['ingestion']->meta['field_flags'] ?? null);
         $this->assertSame('passport', $result['ingestion']->meta['dob_source'] ?? null);
     }
@@ -143,9 +144,38 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
         $profile = $result['profile']->fresh();
 
         $this->assertSame('1974-08-12', $profile->date_of_birth?->format('Y-m-d'));
+        $this->assertSame('mrz', $profile->date_of_birth_source);
         $this->assertSame('mrz', $result['ingestion']->meta['dob_source'] ?? null);
         $this->assertNotEmpty($result['ingestion']->passport);
         $this->assertSame('1974-08-12', $result['ingestion']->passport['date_of_birth'] ?? null);
+    }
+
+    #[Test]
+    public function analyze_does_not_overwrite_staff_protected_dob(): void
+    {
+        Storage::fake('local');
+        $user = $this->makeApplicantWithFourDocs('Anna Schmidt');
+        $profile = $user->ensureProfile();
+        $profile->date_of_birth = '1990-01-01';
+        $profile->date_of_birth_source = 'manual';
+        $profile->markFieldsEdited(['date_of_birth']);
+        $profile->save();
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent(json_encode([
+            'suggested_name' => 'Anna Schmidt',
+            'date_of_birth' => '1995-06-15',
+        ]));
+
+        $this->makeService($fake)->handle($user);
+        $profile = $profile->fresh();
+
+        $this->assertSame('1990-01-01', $profile->date_of_birth?->format('Y-m-d'));
+        $this->assertSame('manual', $profile->date_of_birth_source);
+        $this->assertSame('passport_dob_differs', $profile->date_of_birth_flag['code'] ?? null);
     }
 
     #[Test]
@@ -231,6 +261,36 @@ class AnalyzeApplicantDocumentsWithAiTest extends TestCase
 
         $this->assertCount(2, $profile->education_entries);
         $this->assertFalse($result['ingestion']->meta['parallel_slots'] ?? true);
+    }
+
+    #[Test]
+    public function it_does_not_persist_nationality_option_dump_in_about(): void
+    {
+        Storage::fake('local');
+        $user = $this->makeApplicantWithFourDocs('Anna Schmidt');
+        $user->ensureProfile();
+
+        $junk = '(nicht ausgewählt) afghanisch ägyptisch albanisch algerisch andorranisch angolanisch antiguanisch äquatorialguineisch ar: iranisch';
+
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'about' => $junk,
+            'preferred_occupation' => 'Koch/Köchin',
+        ], JSON_UNESCAPED_UNICODE));
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+        $fake->queueContent('{}');
+
+        $result = $this->makeService($fake)->handle($user->fresh(['cvAsset', 'profileDocumentAssets']));
+        $profile = $result['profile']->fresh();
+
+        $this->assertNull($profile->about);
+        $this->assertStringNotContainsString('nicht ausgewählt', (string) $profile->about);
+        $this->assertStringNotContainsString('afghanisch', (string) $profile->about);
+        $this->assertSame('Staatsangehörigkeit: iranisch', $profile->work_residence_note);
+        $this->assertSame('Koch/Köchin', $profile->preferred_occupation);
+        $this->assertNull($result['ingestion']->about);
+        $this->assertSame('Staatsangehörigkeit: iranisch', $result['ingestion']->workResidenceNote);
     }
 
     #[Test]

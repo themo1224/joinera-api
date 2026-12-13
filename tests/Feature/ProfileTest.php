@@ -43,6 +43,72 @@ class ProfileTest extends TestCase
         $this->assertDatabaseCount('cv_assets', 1);
     }
 
+    public function test_province_prefs_can_be_set_and_cleared(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->putJson('/api/v1/profile', [
+                'province' => ['be', 'BY'],
+            ])
+            ->assertOk()
+            ->assertJsonPath('province', ['BE', 'BY']);
+
+        $this->actingAs($user, 'sanctum')
+            ->putJson('/api/v1/profile', [
+                'province' => ['XX'],
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'validation_failed');
+
+        $this->actingAs($user, 'sanctum')
+            ->putJson('/api/v1/profile', [
+                'province' => [],
+            ])
+            ->assertOk()
+            ->assertJsonPath('province', []);
+    }
+
+    public function test_freeform_skill_and_language_levels_are_coerced_not_rejected(): void
+    {
+        $user = User::factory()->create();
+
+        // AI ingest often stores free-form levels (e.g. "advanced"); saving search prefs
+        // re-sends the whole profile and must not 422 on those values.
+        $this->actingAs($user, 'sanctum')
+            ->putJson('/api/v1/profile', [
+                'industry' => ['krankenhaus'],
+                'language' => 'de',
+                'desired_path_types' => ['ausbildung'],
+                'province' => ['BE'],
+                'skills' => [
+                    ['name' => 'HACCP', 'level' => 'advanced'],
+                    ['name' => 'Excel', 'level' => 'gut'],
+                    ['name' => 'Odd', 'level' => 'wizard'],
+                ],
+                'languages' => [
+                    ['language' => 'Deutsch', 'level' => 'fliessend'],
+                    ['language' => 'English', 'level' => 'b2'],
+                    ['language' => 'Farsi', 'level' => 'mysterious'],
+                ],
+                'education_entries' => [
+                    [
+                        'institution' => 'Test Schule',
+                        'status' => 'graduated',
+                    ],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('skills.0.level', 'very_good')
+            ->assertJsonPath('skills.1.level', 'good')
+            ->assertJsonPath('skills.2.level', null)
+            ->assertJsonPath('languages.0.level', 'C1')
+            ->assertJsonPath('languages.1.level', 'B2')
+            ->assertJsonPath('languages.2.level', null)
+            ->assertJsonPath('education_entries.0.status', null)
+            ->assertJsonPath('province', ['BE']);
+    }
+
     public function test_structured_fields_without_cv_make_completeness_true(): void
     {
         $user = User::factory()->create();
@@ -55,7 +121,7 @@ class ProfileTest extends TestCase
             ->assertOk()
             ->assertJsonPath('complete', false)
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province');
+            ->assertJsonPath('province', []);
 
         $this->actingAs($user, 'sanctum')
             ->putJson('/api/v1/profile', [
@@ -219,7 +285,7 @@ class ProfileTest extends TestCase
             ->assertJsonPath('parse_status', 'unparsed')
             ->assertJsonPath('approval', 'pending')
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province')
+            ->assertJsonPath('province', [])
             ->assertJsonMissingPath('cv')
             ->assertJsonMissingPath('path')
             ->assertJsonMissingPath('disk');
@@ -239,7 +305,7 @@ class ProfileTest extends TestCase
             ->assertOk()
             ->assertJsonPath('language', 'de')
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province')
+            ->assertJsonPath('province', [])
             ->assertJsonPath('complete', false);
     }
 
@@ -268,7 +334,7 @@ class ProfileTest extends TestCase
             ->assertJsonPath('industry', [])
             ->assertJsonPath('language', null)
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province')
+            ->assertJsonPath('province', [])
             ->assertJsonPath('complete', false)
             ->assertJsonPath('parse_status', 'unparsed')
             ->assertJsonPath('approval', 'pending')
@@ -435,7 +501,7 @@ class ProfileTest extends TestCase
             ->assertJsonPath('parse_status', 'unparsed')
             ->assertJsonPath('approval', 'pending')
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province')
+            ->assertJsonPath('province', [])
             ->assertJsonMissingPath('cv')
             ->assertJsonMissingPath('path')
             ->assertJsonMissingPath('disk')
@@ -447,7 +513,7 @@ class ProfileTest extends TestCase
             ->assertJsonPath('industry', ['IT'])
             ->assertJsonPath('language', 'de')
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province');
+            ->assertJsonPath('province', []);
 
         $this->actingAs($staff, 'sanctum')
             ->getJson('/api/v1/applicants/'.$candidate->id)
@@ -455,7 +521,7 @@ class ProfileTest extends TestCase
             ->assertJsonPath('industry', ['IT'])
             ->assertJsonPath('language', 'de')
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province');
+            ->assertJsonPath('province', []);
     }
 
     public function test_staff_availability_seasons_derive_available_from_and_round_trip(): void

@@ -64,7 +64,7 @@ class ProfileApprovalTest extends TestCase
             ->assertJsonPath('language', 'en')
             ->assertJsonPath('approval', 'approved')
             ->assertJsonMissingPath('city')
-            ->assertJsonMissingPath('province');
+            ->assertJsonPath('province', []);
     }
 
     public function test_user_cannot_approve_themselves(): void

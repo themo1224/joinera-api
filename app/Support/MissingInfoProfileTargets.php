@@ -53,8 +53,52 @@ final class MissingInfoProfileTargets
         if (preg_match('/\b(aufenthalt|visa|residence|work\s*permit|arbeitserlaubnis)\b/u', $hay) === 1) {
             return ['work_residence_note'];
         }
+        if (preg_match('/staatsangeh[öo]rigkeit|nationalit[äa]t|citizenship/u', $hay) === 1) {
+            return ['work_residence_note'];
+        }
+        if (preg_match('/\b(betreff|subject)\b/u', $hay) === 1) {
+            return ['about'];
+        }
+        if (self::isUnmappedLabel($label)) {
+            return [];
+        }
 
         return ['about'];
+    }
+
+    /**
+     * Opaque form control ids (e.g. antworten[298]) with no Staff column.
+     */
+    public static function isUnmappedLabel(string $label): bool
+    {
+        $hay = mb_strtolower(trim($label));
+        $hay = rtrim($hay, " \t*");
+        if ($hay === '') {
+            return false;
+        }
+        if (preg_match('/^antworten\[\d+\]$/u', $hay) === 1) {
+            return true;
+        }
+
+        $letters = preg_replace('/[^\p{L}]+/u', '', $hay) ?? '';
+
+        return $letters === '' && preg_match('/\d/u', $hay) === 1;
+    }
+
+    /**
+     * @param  list<string>  $labels
+     * @return list<string>
+     */
+    public static function unmappedLabels(array $labels): array
+    {
+        $out = [];
+        foreach ($labels as $label) {
+            if (self::isUnmappedLabel($label)) {
+                $out[] = $label;
+            }
+        }
+
+        return $out;
     }
 
     /**

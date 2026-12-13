@@ -35,6 +35,20 @@ class MissingInfoProfileTargetsTest extends TestCase
         $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Nachricht*'));
         $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Mitteilung'));
         $this->assertSame(['preferred_occupation'], MissingInfoProfileTargets::forLabel('Wunschberuf'));
+        $this->assertSame(['phone'], MissingInfoProfileTargets::forLabel('Mobil'));
+        $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Betreff*'));
+        $this->assertSame(['work_residence_note'], MissingInfoProfileTargets::forLabel('Staatsangehörigkeit'));
+        $this->assertSame([], MissingInfoProfileTargets::forLabel('antworten[298]'));
+    }
+
+    public function test_live_stop_labels_split_mapped_and_unmapped(): void
+    {
+        $labels = MissingInfoProfileTargets::labelsFromStopReason(
+            'missing_info:Mobil|Betreff*|antworten[298]',
+        );
+        $this->assertSame(['Mobil', 'Betreff*', 'antworten[298]'], $labels);
+        $this->assertSame(['phone', 'about'], MissingInfoProfileTargets::targetsFor($labels));
+        $this->assertSame(['antworten[298]'], MissingInfoProfileTargets::unmappedLabels($labels));
     }
 
     public function test_profile_href(): void

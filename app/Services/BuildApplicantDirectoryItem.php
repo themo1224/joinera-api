@@ -38,6 +38,7 @@ class BuildApplicantDirectoryItem
             'name' => $user->name,
             'email' => $user->email,
             'industry' => $profile?->industryList() ?? [],
+            'province' => $profile?->provinceList() ?? [],
             'language' => (string) ($profile?->language ?? ''),
             'education' => (string) ($profile?->education ?? ''),
             'desiredPath' => (string) ($profile?->desired_path ?? ''),
@@ -60,6 +61,8 @@ class BuildApplicantDirectoryItem
             'postalCode' => $profile?->postal_code,
             'residenceCity' => $profile?->residence_city,
             'dateOfBirth' => $profile?->date_of_birth?->format('Y-m-d'),
+            'dateOfBirthSource' => is_string($profile?->date_of_birth_source) ? $profile->date_of_birth_source : null,
+            'dateOfBirthFlag' => is_array($profile?->date_of_birth_flag) ? $profile->date_of_birth_flag : null,
             'documents' => $user->profileDocumentAssets
                 ->map(static fn ($asset): array => $asset->toPublicArray())
                 ->values()

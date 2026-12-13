@@ -96,13 +96,14 @@ class CvParseResult
     public function presentStructuredFields(): array
     {
         $fields = [];
+        $freeText = SanitizeProfileFreeText::sanitizePair($this->about, $this->workResidenceNote);
 
         foreach ([
             'education' => $this->education,
             'desired_path' => $this->desiredPath,
             'preferred_occupation' => $this->preferredOccupation,
-            'about' => $this->about,
-            'work_residence_note' => $this->workResidenceNote,
+            'about' => $freeText['about'],
+            'work_residence_note' => $freeText['work_residence_note'],
             'date_of_birth' => $this->dateOfBirth,
         ] as $key => $value) {
             if (is_string($value) && trim($value) !== '') {

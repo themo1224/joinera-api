@@ -12,6 +12,7 @@ class ProfileController extends Controller
 {
     private const MATCH_INPUT_FIELDS = [
         'industry',
+        'province',
         'language',
         'education',
         'desired_path',

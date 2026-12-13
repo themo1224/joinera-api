@@ -5,6 +5,7 @@ namespace App\Services\Documents;
 use App\Contracts\LlmClient;
 use App\Exceptions\LlmRequestException;
 use App\Support\AiTask;
+use App\Support\SanitizeProfileFreeText;
 
 /**
  * Tiny text-only residual structurer. Disabled unless joinera.documents.residual_llm is true.
@@ -56,6 +57,7 @@ experiences: list of {title, organization, start, end, current, description}. Ex
 skills: list of {name, level, source}. Include explicit skills sections AND infer skills from job titles, duty bullets, and profile text when no Skills heading exists (e.g. HACCP, Service, Gäste betreuen, Bestellungen, Bankett, Teamwork). Only emit skills present in or clearly entailed by the text. Set source to "explicit" or "inferred". level may be null.
 
 Do not invent names, degrees, languages, employers, or date ranges not supported by the text.
+Never copy HTML form chrome, select option lists, or placeholders like "(nicht ausgewählt)" / "Bitte wählen" into about or work_residence_note.
 Omit keys that have no grounded value — except fill experiences/skills whenever the CV text supports them (including inferred skills from duties).
 PROMPT;
 
@@ -93,6 +95,22 @@ PROMPT;
 
         if (isset($decoded['name']) && ! isset($decoded['suggested_name']) && is_string($decoded['name'])) {
             $decoded['suggested_name'] = $decoded['name'];
+        }
+
+        $about = isset($decoded['about']) && is_string($decoded['about']) ? $decoded['about'] : null;
+        $note = isset($decoded['work_residence_note']) && is_string($decoded['work_residence_note'])
+            ? $decoded['work_residence_note']
+            : null;
+        $pair = SanitizeProfileFreeText::sanitizePair($about, $note);
+        if ($pair['about'] !== null) {
+            $decoded['about'] = $pair['about'];
+        } else {
+            unset($decoded['about']);
+        }
+        if ($pair['work_residence_note'] !== null) {
+            $decoded['work_residence_note'] = $pair['work_residence_note'];
+        } else {
+            unset($decoded['work_residence_note']);
         }
 
         return ['status' => 'ran', 'fields' => $decoded];

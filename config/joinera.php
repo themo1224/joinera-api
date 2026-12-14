@@ -308,7 +308,9 @@ return [
                 [
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],
-                    ['provider' => 'openai', 'model' => 'gpt-5-mini'],
+                    ['provider' => 'openai', 'model' => 'gpt-4o'],
+                    ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
                 ],
             ),
             'mode_b_unexpected_controls' => \App\Support\AiTaskChain::fromEnv(

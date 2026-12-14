@@ -194,6 +194,164 @@ class InternalModeBStepNavTest extends TestCase
         $this->assertStringContainsString('Hier bewerben', (string) $captured['system']);
     }
 
+    public function test_cookie_mode_with_screenshot_picks_accept_all(): void
+    {
+        $captured = ['system' => null, 'has_image' => false];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string, has_image: bool} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                    if (($message['role'] ?? null) === 'user' && is_array($message['content'] ?? null)) {
+                        foreach ($message['content'] as $part) {
+                            if (is_array($part) && ($part['type'] ?? null) === 'image_url') {
+                                $this->captured['has_image'] = true;
+                            }
+                        }
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'next',
+                        'confidence' => 0.93,
+                        'control_id' => 'c0',
+                        'click' => ['strategy' => 'text', 'text' => 'Alle akzeptieren'],
+                        'reason' => 'cookie accept all',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['hints']['cookie_mode'] = true;
+        $snapshot['controls'][0]['text'] = 'Alle akzeptieren';
+        $snapshot['screenshot'] = 'data:image/jpeg;base64,'.base64_encode('fake-jpeg-bytes');
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('next', $result['action']);
+        $this->assertSame('c0', $result['control_id']);
+        $this->assertTrue($captured['has_image']);
+        $this->assertStringContainsString('Cookie / CMP overlay mode', (string) $captured['system']);
+        $this->assertStringContainsString('NEVER pick Jetzt bewerben', (string) $captured['system']);
+        $this->assertStringContainsString('Multipage CMP', (string) $captured['system']);
+        $this->assertStringContainsString('Gehe zur nächsten Seite', (string) $captured['system']);
+    }
+
+    public function test_tab_mode_prompt_prefers_apply_tab(): void
+    {
+        $captured = ['system' => null];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'next',
+                        'confidence' => 0.9,
+                        'control_id' => 't1',
+                        'reason' => 'apply tab',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['hints'] = ['tab_mode' => true];
+        $snapshot['controls'] = [
+            [
+                'id' => 't0',
+                'tag' => 'tab',
+                'text' => 'Stellenmarkt listing',
+                'url' => 'https://karriere.example/stellenmarkt/',
+            ],
+            [
+                'id' => 't1',
+                'tag' => 'tab',
+                'text' => 'Bewerbung Formular',
+                'url' => 'https://jobs.example.softgarden.io/job/1/Bewerbung',
+            ],
+        ];
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('t1', $result['control_id']);
+        $this->assertStringContainsString('Tab / popup adopt mode', (string) $captured['system']);
+        $this->assertStringContainsString('NEVER pick LinkedIn', (string) $captured['system']);
+    }
+
+    public function test_cookie_mode_stuck_prefers_dismiss_not_wizard_absenden(): void
+    {
+        $captured = ['system' => null];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'next',
+                        'confidence' => 0.91,
+                        'control_id' => 'c0',
+                        'click' => ['strategy' => 'text', 'text' => 'Alle zulassen'],
+                        'reason' => 'cookie stuck dismiss',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['hints']['cookie_mode'] = true;
+        $snapshot['hints']['stuck'] = true;
+        $snapshot['controls'][0]['text'] = 'Alle zulassen';
+        $snapshot['screenshot'] = 'data:image/jpeg;base64,'.base64_encode('fake-jpeg-bytes');
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertStringContainsString('Stuck recovery in cookie mode', (string) $captured['system']);
+        $this->assertStringContainsString('NEVER treat CMP page-next as job-wizard', (string) $captured['system']);
+        $this->assertStringNotContainsString('zum letzten Schritt', (string) $captured['system']);
+    }
+
     public function test_stuck_hint_adds_recovery_rules_and_keeps_page_text(): void
     {
         $captured = ['system' => null, 'user' => null];

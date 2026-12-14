@@ -306,6 +306,63 @@ class InternalModeBStepNavTest extends TestCase
         $this->assertStringContainsString('NEVER pick LinkedIn', (string) $captured['system']);
     }
 
+    public function test_frame_mode_prompt_prefers_form_iframe(): void
+    {
+        $captured = ['system' => null];
+        $llm = new class($captured) implements LlmClient
+        {
+            /** @param array{system: ?string} $captured */
+            public function __construct(private array &$captured)
+            {
+            }
+
+            public function chat(array $messages, array $options = []): LlmChatResult
+            {
+                foreach ($messages as $message) {
+                    if (($message['role'] ?? null) === 'system' && is_string($message['content'] ?? null)) {
+                        $this->captured['system'] = $message['content'];
+                    }
+                }
+
+                return new LlmChatResult(
+                    content: json_encode([
+                        'action' => 'next',
+                        'confidence' => 0.91,
+                        'control_id' => 'f1',
+                        'reason' => 'form iframe',
+                    ], JSON_THROW_ON_ERROR),
+                    model: 'fake/llm',
+                );
+            }
+        };
+        $this->app->instance(LlmClient::class, $llm);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['hints'] = ['frame_mode' => true];
+        $snapshot['controls'] = [
+            [
+                'id' => 'f0',
+                'tag' => 'iframe',
+                'text' => 'Karriere banner',
+                'url' => 'https://cdn.example/ad-frame',
+            ],
+            [
+                'id' => 'f1',
+                'tag' => 'iframe',
+                'text' => 'Vorname E-Mail Bewerbung',
+                'url' => 'about:srcdoc',
+            ],
+        ];
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('f1', $result['control_id']);
+        $this->assertStringContainsString('Frame / iframe work-surface mode', (string) $captured['system']);
+        $this->assertStringContainsString('about:srcdoc', (string) $captured['system']);
+        $this->assertStringContainsString('NEVER pick captcha', (string) $captured['system']);
+    }
+
     public function test_cookie_mode_stuck_prefers_dismiss_not_wizard_absenden(): void
     {
         $captured = ['system' => null];

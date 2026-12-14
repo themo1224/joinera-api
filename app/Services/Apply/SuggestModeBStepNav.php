@@ -46,12 +46,13 @@ final class SuggestModeBStepNav
         $workdaySettleMode = filter_var($hints['workday_settle_mode'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $cookieMode = filter_var($hints['cookie_mode'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $tabMode = filter_var($hints['tab_mode'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $frameMode = filter_var($hints['frame_mode'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $settleMode = $successfactorsSettleMode || $workdaySettleMode;
 
         $controls = $snapshot['controls'] ?? null;
         $controlsList = is_array($controls) ? $controls : [];
-        // Settle / cookie overlays may be screenshot-only — still judge from page_text + image.
-        if ($controlsList === [] && ! $settleMode && ! $cookieMode && ! $tabMode) {
+        // Settle / cookie / tab / frame overlays may be screenshot-only — still judge from page_text + image.
+        if ($controlsList === [] && ! $settleMode && ! $cookieMode && ! $tabMode && ! $frameMode) {
             return $this->refuse('ai_refuse');
         }
 
@@ -116,6 +117,19 @@ Tab / popup adopt mode (hints.tab_mode=true): controls are open browser tabs (id
 - Use action "next" for the chosen tab control_id (not "final_submit").
 - If no safe apply tab exists, use action "none" with refuse_reason "unsure".
 TAB;
+        }
+
+        if ($frameMode) {
+            $system .= <<<'FRAME'
+
+Frame / iframe work-surface mode (hints.frame_mode=true): controls are same-origin iframes (id f0, f1, …) that may host the apply form.
+- Pick the SINGLE frame that hosts the real job application form or apply wizard.
+- Prefer frames with form_signals/hasControls=true, hasApplyLink=true, /application|/apply|/Bewerbung paths, or about:srcdoc modal forms that look like apply shells.
+- NEVER pick captcha/recaptcha/hcaptcha frames, ads, chat widgets, or pure marketing iframes with no apply controls.
+- Prefer a form-bearing iframe over a link-only jobFrame when both exist.
+- Use action "next" for the chosen frame control_id (not "final_submit").
+- If no safe apply frame exists, use action "none" with refuse_reason "unsure".
+FRAME;
         }
 
         if ($cookieMode) {

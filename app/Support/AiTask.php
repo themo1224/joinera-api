@@ -25,6 +25,8 @@ final class AiTask
 
     public const MODE_B_SCENE = 'mode_b_scene';
 
+    public const MODE_B_BLOCKER_CLASSIFY = 'mode_b_blocker_classify';
+
     /**
      * @return list<string>
      */
@@ -40,6 +42,7 @@ final class AiTask
             self::MODE_B_UNEXPECTED_CONTROLS,
             self::MODE_B_CONFIRM,
             self::MODE_B_SCENE,
+            self::MODE_B_BLOCKER_CLASSIFY,
         ];
     }
 }

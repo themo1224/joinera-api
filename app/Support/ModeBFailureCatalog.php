@@ -312,6 +312,13 @@ final class ModeBFailureCatalog
                 'warn',
                 false,
             ),
+            'ats_form_not_ready' => self::entry(
+                'ats_form_not_ready',
+                'Opened the ATS apply page but the form wizard was not ready yet (will retry)',
+                'ATS-Bewerbungsseite geöffnet, Formular-Wizard noch nicht bereit (Retry)',
+                'warn',
+                false,
+            ),
             'cross_origin_target_ignored' => self::entry(
                 'cross_origin_target_ignored',
                 'Apply opened in another origin/tab that we did not adopt (will retry)',
@@ -359,6 +366,20 @@ final class ModeBFailureCatalog
                 'Submit clicked, but thank-you detection was unclear (will auto-retry)',
                 'Absenden geklickt, Danke-Erkennung unklar (automatischer Retry)',
                 'warn',
+                false,
+            ),
+            'already_applied' => self::entry(
+                'already_applied',
+                'Company says this candidate already applied (or soft-rejected a duplicate)',
+                'Firma meldet: Bewerbung liegt bereits vor (oder Soft-Reject bei Doppelbewerbung)',
+                'hard',
+                false,
+            ),
+            'other' => self::entry(
+                'other',
+                'After submit, page showed no thank-you and no clear next action (honest stop)',
+                'Nach Absenden keine Danke-Seite und kein klarer nächster Schritt (ehrlicher Stopp)',
+                'hard',
                 false,
             ),
             'form_still_open' => self::entry(

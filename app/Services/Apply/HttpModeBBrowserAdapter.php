@@ -3,6 +3,7 @@
 namespace App\Services\Apply;
 
 use App\Contracts\ModeBBrowserPort;
+use App\Contracts\ModeBStaffSessionPort;
 use App\Enums\ModeBBrowserOutcome;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
@@ -13,13 +14,118 @@ use Throwable;
  * Calls the external Playwright Mode B worker over HTTP.
  * Request body is user_id + site_id + application_id only.
  */
-class HttpModeBBrowserAdapter implements ModeBBrowserPort
+class HttpModeBBrowserAdapter implements ModeBBrowserPort, ModeBStaffSessionPort
 {
     public function submit(int $userId, string $siteId, int $applicationId): ModeBBrowserResult
     {
+        return $this->postJson('/submit', [
+            'user_id' => $userId,
+            'site_id' => $siteId,
+            'application_id' => $applicationId,
+        ], $applicationId);
+    }
+
+    public function continueStaffSession(
+        string $workerSessionId,
+        int $userId,
+        string $siteId,
+        int $applicationId,
+    ): ModeBBrowserResult {
+        return $this->postJson('/continue', [
+            'session_id' => $workerSessionId,
+            'staff_session_id' => $workerSessionId,
+            'user_id' => $userId,
+            'site_id' => $siteId,
+            'application_id' => $applicationId,
+            'staff_cleared' => true,
+        ], $applicationId, continueTimeout: true);
+    }
+
+    public function abandonStaffSession(string $workerSessionId): bool
+    {
         $base = (string) config('joinera.mode_b.worker_url');
         $secret = (string) config('joinera.mode_b.worker_secret');
-        $timeout = (int) config('joinera.mode_b.timeout', 120);
+        $timeout = max(5, (int) config('joinera.mode_b.staff_park.abandon_timeout', 30));
+
+        if ($base === '') {
+            return false;
+        }
+
+        try {
+            $response = Http::timeout($timeout)
+                ->acceptJson()
+                ->withHeaders($secret !== '' ? ['X-Mode-B-Worker-Secret' => $secret] : [])
+                ->post($base.'/abandon', [
+                    'session_id' => $workerSessionId,
+                    'staff_session_id' => $workerSessionId,
+                ]);
+        } catch (Throwable) {
+            return false;
+        }
+
+        if (! $response->successful()) {
+            return false;
+        }
+
+        $payload = $response->json() ?? [];
+
+        return ($payload['ok'] ?? false) === true;
+    }
+
+    public function extendStaffSession(string $workerSessionId): ?string
+    {
+        $base = (string) config('joinera.mode_b.worker_url');
+        $secret = (string) config('joinera.mode_b.worker_secret');
+        $timeout = max(5, (int) config('joinera.mode_b.staff_park.abandon_timeout', 30));
+
+        if ($base === '') {
+            return null;
+        }
+
+        try {
+            $response = Http::timeout($timeout)
+                ->acceptJson()
+                ->withHeaders($secret !== '' ? ['X-Mode-B-Worker-Secret' => $secret] : [])
+                ->post($base.'/extend', [
+                    'session_id' => $workerSessionId,
+                    'staff_session_id' => $workerSessionId,
+                ]);
+        } catch (Throwable) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        $payload = $response->json() ?? [];
+        if (($payload['ok'] ?? false) !== true) {
+            return null;
+        }
+
+        $expires = $payload['expires_at'] ?? null;
+        if (is_string($expires) && $expires !== '') {
+            return $expires;
+        }
+
+        // ok without expires_at — empty string lets Laravel apply its own TTL.
+        return '';
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     */
+    private function postJson(
+        string $path,
+        array $body,
+        int $applicationId,
+        bool $continueTimeout = false,
+    ): ModeBBrowserResult {
+        $base = (string) config('joinera.mode_b.worker_url');
+        $secret = (string) config('joinera.mode_b.worker_secret');
+        $timeout = $continueTimeout
+            ? max(5, (int) config('joinera.mode_b.staff_park.continue_timeout', 180))
+            : (int) config('joinera.mode_b.timeout', 120);
 
         if ($base === '') {
             throw new RuntimeException('joinera.mode_b.worker_url is not configured.');
@@ -29,13 +135,8 @@ class HttpModeBBrowserAdapter implements ModeBBrowserPort
             $response = Http::timeout($timeout)
                 ->acceptJson()
                 ->withHeaders($secret !== '' ? ['X-Mode-B-Worker-Secret' => $secret] : [])
-                ->post($base.'/submit', [
-                    'user_id' => $userId,
-                    'site_id' => $siteId,
-                    'application_id' => $applicationId,
-                ]);
+                ->post($base.$path, $body);
         } catch (ConnectionException $e) {
-            // cURL 28 / connect refused — finalize as retryable so ApplyAttempt is not left Open.
             return ModeBBrowserResult::retryable('worker_timeout');
         } catch (Throwable $e) {
             if ($this->isTimeoutLike($e)) {
@@ -48,9 +149,17 @@ class HttpModeBBrowserAdapter implements ModeBBrowserPort
             return ModeBBrowserResult::retryable('worker_http_'.$response->status());
         }
 
-        /** @var array{outcome?: mixed, confirmation_reference?: mixed, detail?: mixed, form_plan?: mixed} $payload */
+        /** @var array{outcome?: mixed, confirmation_reference?: mixed, detail?: mixed, form_plan?: mixed, staff_session_id?: mixed, live_view_url?: mixed, expires_at?: mixed} $payload */
         $payload = $response->json() ?? [];
 
+        return $this->mapPayload($payload, $applicationId);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function mapPayload(array $payload, int $applicationId): ModeBBrowserResult
+    {
         $outcomeRaw = is_string($payload['outcome'] ?? null) ? $payload['outcome'] : '';
         $outcome = ModeBBrowserOutcome::tryFrom($outcomeRaw);
         if ($outcome === null) {
@@ -66,6 +175,15 @@ class HttpModeBBrowserAdapter implements ModeBBrowserPort
         $formPlan = isset($payload['form_plan']) && is_array($payload['form_plan'])
             ? $payload['form_plan']
             : null;
+        $staffSessionId = isset($payload['staff_session_id']) && is_string($payload['staff_session_id'])
+            ? $payload['staff_session_id']
+            : null;
+        $liveViewUrl = isset($payload['live_view_url']) && is_string($payload['live_view_url'])
+            ? $payload['live_view_url']
+            : null;
+        $expiresAt = isset($payload['expires_at']) && is_string($payload['expires_at'])
+            ? $payload['expires_at']
+            : null;
 
         return match ($outcome) {
             ModeBBrowserOutcome::Success => ModeBBrowserResult::success(
@@ -73,7 +191,13 @@ class HttpModeBBrowserAdapter implements ModeBBrowserPort
                 $formPlan,
             ),
             ModeBBrowserOutcome::IdentityMismatch => ModeBBrowserResult::identityMismatch($detail, $formPlan),
-            ModeBBrowserOutcome::Challenge => ModeBBrowserResult::challenge($detail, $formPlan),
+            ModeBBrowserOutcome::Challenge => ModeBBrowserResult::challenge(
+                $detail,
+                $formPlan,
+                $staffSessionId,
+                $liveViewUrl,
+                $expiresAt,
+            ),
             ModeBBrowserOutcome::Retryable => ModeBBrowserResult::retryable($detail, $formPlan),
         };
     }

@@ -27,6 +27,7 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
     public function __construct(
         private readonly ModeBBrowserPort $browser,
         private readonly SnapshotApplicationDocsForSend $snapshotDocs,
+        private readonly CreateApplyStaffSessionFromChallenge $createStaffSession,
         private readonly TransitionApplicationOnApplyOutcome $transition = new TransitionApplicationOnApplyOutcome,
         private readonly ApplyRetryCircuitBreaker $circuitBreaker = new ApplyRetryCircuitBreaker,
         private readonly UpgradeListingApplyUrlFromHandoff $upgradeHandoffUrl = new UpgradeListingApplyUrlFromHandoff,
@@ -46,6 +47,17 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
             (int) $application->id,
         );
 
+        $this->applyResult($application, $attempt, $result);
+    }
+
+    /**
+     * Persist a worker outcome (submit or Staff live-session continue).
+     */
+    public function applyResult(
+        Application $application,
+        ApplyAttempt $attempt,
+        ModeBBrowserResult $result,
+    ): void {
         match ($result->outcome) {
             ModeBBrowserOutcome::Success => $this->markSubmitted($application, $attempt, $result),
             ModeBBrowserOutcome::IdentityMismatch => $this->markIdentityMismatch($application, $attempt, $result),
@@ -159,8 +171,10 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
         $observed = $this->normalizeObservedKind($result->detail);
 
         $blockEventId = null;
+        /** @var BlockEvent|null $blockModel */
+        $blockModel = null;
 
-        DB::transaction(function () use ($application, $attempt, $observed, $result, &$blockEventId): void {
+        DB::transaction(function () use ($application, $attempt, $observed, $result, &$blockEventId, &$blockModel): void {
             $attempt->kind = ApplyAttemptKind::Challenge;
             $attempt->stop_reason = $observed;
             $attempt->confirmation_reference = null;
@@ -181,6 +195,7 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
                 'resolved_at' => null,
             ]);
             $blockEventId = $block->id;
+            $blockModel = $block;
 
             // Legacy board path: also pause SiteIdentity when present.
             SiteIdentity::query()
@@ -189,6 +204,10 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
                 ->where('paused', false)
                 ->update(['paused' => true]);
         });
+
+        if ($blockModel instanceof BlockEvent) {
+            $this->createStaffSession->handle($application, $attempt, $blockModel, $result);
+        }
 
         $this->transition->pause($application);
 

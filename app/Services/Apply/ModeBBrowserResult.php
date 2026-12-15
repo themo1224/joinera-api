@@ -14,6 +14,9 @@ final readonly class ModeBBrowserResult
         public ?string $confirmationReference = null,
         public ?string $detail = null,
         public ?array $formPlan = null,
+        public ?string $staffSessionId = null,
+        public ?string $liveViewUrl = null,
+        public ?string $expiresAt = null,
     ) {}
 
     /**
@@ -35,9 +38,21 @@ final readonly class ModeBBrowserResult
     /**
      * @param  array<string, mixed>|null  $formPlan
      */
-    public static function challenge(?string $detail = null, ?array $formPlan = null): self
-    {
-        return new self(ModeBBrowserOutcome::Challenge, detail: $detail, formPlan: $formPlan);
+    public static function challenge(
+        ?string $detail = null,
+        ?array $formPlan = null,
+        ?string $staffSessionId = null,
+        ?string $liveViewUrl = null,
+        ?string $expiresAt = null,
+    ): self {
+        return new self(
+            ModeBBrowserOutcome::Challenge,
+            detail: $detail,
+            formPlan: $formPlan,
+            staffSessionId: $staffSessionId,
+            liveViewUrl: $liveViewUrl,
+            expiresAt: $expiresAt,
+        );
     }
 
     /**

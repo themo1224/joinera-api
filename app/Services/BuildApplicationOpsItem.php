@@ -6,6 +6,7 @@ use App\Enums\DocArtifactKind;
 use App\Models\Application;
 use App\Models\ApplicationDocSend;
 use App\Models\ApplyAttempt;
+use App\Models\ApplyStaffSession;
 use App\Models\BlockEvent;
 use App\Models\DocArtifact;
 use App\Support\MissingInfoProfileTargets;
@@ -15,6 +16,10 @@ use Illuminate\Support\Collection;
 class BuildApplicationOpsItem
 {
     public const ATTEMPTS_CAP = 5;
+
+    public function __construct(
+        private readonly BuildApplyStaffSessionOpsItem $buildStaffSession = new BuildApplyStaffSessionOpsItem,
+    ) {}
 
     /**
      * @return array{
@@ -68,6 +73,23 @@ class BuildApplicationOpsItem
             ->whereNull('resolved_at')
             ->exists();
 
+        $openBlockKind = BlockEvent::query()
+            ->where('application_id', $application->id)
+            ->whereNull('resolved_at')
+            ->orderByDesc('id')
+            ->value('observed_kind');
+
+        $staffSessionModel = ApplyStaffSession::query()
+            ->where('application_id', $application->id)
+            ->whereIn('status', [
+                ApplyStaffSession::STATUS_WAITING_STAFF,
+                ApplyStaffSession::STATUS_STAFF_CONNECTED,
+                ApplyStaffSession::STATUS_RESUMING,
+                ApplyStaffSession::STATUS_EXPIRED,
+            ])
+            ->orderByDesc('id')
+            ->first();
+
         $missingInfo = $this->missingInfoPayload(
             (int) $application->user_id,
             $attempts[0] ?? null,
@@ -118,6 +140,10 @@ class BuildApplicationOpsItem
             // Phase 6 — prefer ATS handoff / live host over marketing listing URL.
             'currentApplyUrl' => $currentApplyUrl,
             'blockPaused' => $blockPaused,
+            'openBlockKind' => is_string($openBlockKind) ? $openBlockKind : null,
+            'staffSession' => $staffSessionModel instanceof ApplyStaffSession
+                ? $this->buildStaffSession->handle($staffSessionModel)
+                : null,
             'lastAttemptKind' => $lastAttemptKind,
             'manuallyCompletedAt' => $application->manually_completed_at?->toISOString(),
             'manuallyCompletedById' => $application->manually_completed_by,

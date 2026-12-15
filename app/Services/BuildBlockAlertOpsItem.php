@@ -2,12 +2,17 @@
 
 namespace App\Services;
 
+use App\Models\ApplyStaffSession;
 use App\Models\BlockEvent;
 use App\Models\SiteIdentity;
 use App\Support\ModeBFailureCatalog;
 
 class BuildBlockAlertOpsItem
 {
+    public function __construct(
+        private readonly BuildApplyStaffSessionOpsItem $buildStaffSession = new BuildApplyStaffSessionOpsItem,
+    ) {}
+
     /**
      * @return array{
      *     id: int,
@@ -44,12 +49,35 @@ class BuildBlockAlertOpsItem
 
         $failure = ModeBFailureCatalog::forBlockKind($kind);
         $who = $applicantName !== '' ? $applicantName : ('applicant #'.$event->user_id);
+        $staffSession = null;
+        if ($open && $event->application_id) {
+            $staffSessionModel = ApplyStaffSession::query()
+                ->where('block_event_id', $event->id)
+                ->whereIn('status', [
+                    ApplyStaffSession::STATUS_WAITING_STAFF,
+                    ApplyStaffSession::STATUS_STAFF_CONNECTED,
+                    ApplyStaffSession::STATUS_RESUMING,
+                    ApplyStaffSession::STATUS_EXPIRED,
+                ])
+                ->orderByDesc('id')
+                ->first();
+            if ($staffSessionModel instanceof ApplyStaffSession) {
+                $staffSession = $this->buildStaffSession->handle($staffSessionModel);
+            }
+        }
+
+        $hasLiveTakeover = is_array($staffSession)
+            && in_array($staffSession['status'] ?? '', ['waiting_staff', 'staff_connected'], true);
+
         $needsHelpMessage = $open
             ? sprintf(
-                'Needs help: %s for %s%s. Open the company page to finish by hand.',
+                'Needs help: %s for %s%s. %s',
                 $failure['labelEn'],
                 $who,
                 $companyApplyUrl ? '' : ' (company URL missing)',
+                $hasLiveTakeover
+                    ? 'Take over the live browser, finish the wall, then Resume AI.'
+                    : 'Open the company page to finish by hand.',
             )
             : 'Block cleared.';
 
@@ -72,6 +100,8 @@ class BuildBlockAlertOpsItem
             'companyApplyUrl' => is_string($companyApplyUrl) && $companyApplyUrl !== ''
                 ? $companyApplyUrl
                 : null,
+            'hasLiveTakeover' => $hasLiveTakeover,
+            'staffSession' => $staffSession,
             'createdAt' => $event->created_at?->toISOString(),
             'resolvedAt' => $event->resolved_at?->toISOString(),
         ];

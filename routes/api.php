@@ -4,6 +4,7 @@ use App\Http\Controllers\ApplicantController;
 use App\Http\Controllers\ApplyLimitsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\IdentityReadinessController;
+use App\Http\Controllers\InternalModeBBlockerClassifyController;
 use App\Http\Controllers\InternalModeBConfirmController;
 use App\Http\Controllers\InternalModeBContextController;
 use App\Http\Controllers\InternalModeBFormMapController;
@@ -23,6 +24,7 @@ use App\Http\Controllers\StaffAiHealthController;
 use App\Http\Controllers\StaffAiReadinessController;
 use App\Http\Controllers\StaffApplicationController;
 use App\Http\Controllers\StaffApplicationDocsController;
+use App\Http\Controllers\StaffApplyStaffSessionController;
 use App\Http\Controllers\StaffBlockEventController;
 use App\Http\Controllers\StaffBreakGlassController;
 use App\Http\Controllers\StaffIdentityReadinessController;
@@ -49,6 +51,7 @@ Route::prefix('v1')->group(function () {
         Route::post('form-map', InternalModeBFormMapController::class);
         Route::post('unexpected-controls', InternalModeBUnexpectedControlsController::class);
         Route::post('confirm', InternalModeBConfirmController::class);
+        Route::post('blocker-classify', InternalModeBBlockerClassifyController::class);
         Route::post('scene', InternalModeBSceneController::class);
     });
 
@@ -145,6 +148,17 @@ Route::prefix('v1')->group(function () {
         Route::post('applications/{application}/retry-apply', [StaffApplicationController::class, 'retryApply'])
             ->middleware('staff');
         Route::post('applications/{application}/manual-complete', [StaffApplicationController::class, 'manualComplete'])
+            ->middleware('staff');
+
+        Route::get('staff-sessions/{staffSession}', [StaffApplyStaffSessionController::class, 'show'])
+            ->middleware('staff');
+        Route::post('staff-sessions/{staffSession}/claim', [StaffApplyStaffSessionController::class, 'claim'])
+            ->middleware('staff');
+        Route::post('staff-sessions/{staffSession}/resume', [StaffApplyStaffSessionController::class, 'resume'])
+            ->middleware('staff');
+        Route::post('staff-sessions/{staffSession}/abandon', [StaffApplyStaffSessionController::class, 'abandon'])
+            ->middleware('staff');
+        Route::post('staff-sessions/{staffSession}/extend', [StaffApplyStaffSessionController::class, 'extend'])
             ->middleware('staff');
 
         Route::get('ops/reports', [StaffOpsReportController::class, 'show'])->middleware('staff');

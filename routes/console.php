@@ -14,3 +14,4 @@ Artisan::command('inspire', function () {
 Schedule::job(new SyncAllReadyGmxMailboxesJob)->everyTenMinutes();
 Schedule::command('apply:reclaim-stale-attempts')->everyFiveMinutes();
 Schedule::command('apply:advance-serial-queue')->everyMinute();
+Schedule::command('apply:expire-staff-sessions')->everyMinute();

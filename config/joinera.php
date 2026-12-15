@@ -170,6 +170,13 @@ return [
         'worker_url' => rtrim((string) env('JOINERA_MODE_B_WORKER_URL', 'http://127.0.0.1:3911'), '/'),
         'worker_secret' => (string) env('JOINERA_MODE_B_WORKER_SECRET', ''),
         'timeout' => max(5, (int) env('JOINERA_MODE_B_TIMEOUT', 120)),
+        // Staff live browser takeover (parked Playwright / cloud live view).
+        'staff_park' => [
+            'ttl_minutes' => max(5, (int) env('JOINERA_MODE_B_STAFF_PARK_TTL_MINUTES', 15)),
+            'continue_timeout' => max(30, (int) env('JOINERA_MODE_B_STAFF_CONTINUE_TIMEOUT', 180)),
+            'abandon_timeout' => max(5, (int) env('JOINERA_MODE_B_STAFF_ABANDON_TIMEOUT', 30)),
+            'max_open' => max(1, (int) env('JOINERA_MODE_B_STAFF_PARK_MAX', 1)),
+        ],
         // Optional until profiles.phone exists — Softgarden often requires Telefon.
         'fallback_phone' => (string) env('JOINERA_MODE_B_FALLBACK_PHONE', ''),
         // Legacy board Easy-Apply claim/path (Azubiyo/BA love-path probes). Default off — company site only.
@@ -221,6 +228,14 @@ return [
             'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_SCENE_TIMEOUT', 15)),
             'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_SCENE_MAX_TOKENS', 200)),
             'model' => trim((string) env('JOINERA_MODE_B_AI_SCENE_MODEL', '')),
+        ],
+        // Post-Absenden blocker / page-state classify (Pflichtfeld vs captcha vs thank-you vs other).
+        'ai_blocker_classify' => [
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_BLOCKER_CLASSIFY', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_BLOCKER_CLASSIFY_MIN_CONFIDENCE', 0.7))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_BLOCKER_CLASSIFY_TIMEOUT', 20)),
+            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_BLOCKER_CLASSIFY_MAX_TOKENS', 400)),
+            'model' => trim((string) env('JOINERA_MODE_B_AI_BLOCKER_CLASSIFY_MODEL', '')),
         ],
     ],
     // P0-13 preparing_docs: cover (+ CV when category differs) via LlmClient + PdfRenderer.
@@ -332,6 +347,14 @@ return [
             // Same Sonnet-first chain as other Mode B tasks (gpt-5-mini is deprecated).
             'mode_b_scene' => \App\Support\AiTaskChain::fromEnv(
                 'JOINERA_AI_TASK_MODE_B_SCENE',
+                [
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
+                ],
+            ),
+            'mode_b_blocker_classify' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_BLOCKER_CLASSIFY',
                 [
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],

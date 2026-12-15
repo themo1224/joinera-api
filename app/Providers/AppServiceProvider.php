@@ -13,6 +13,7 @@ use App\Contracts\MailboxInboundSync;
 use App\Contracts\MailboxOutboundMailer;
 use App\Contracts\MailboxProvider;
 use App\Contracts\ModeBBrowserPort;
+use App\Contracts\ModeBStaffSessionPort;
 use App\Contracts\ModeBSubmitAfterDocsReady;
 use App\Contracts\PdfRenderer;
 use App\Events\CandidateMatchRecomputeRequested;
@@ -81,6 +82,13 @@ class AppServiceProvider extends ServiceProvider
             return $client->isAvailable() ? $client : $app->make(NullDocumentOcrClient::class);
         });
         $this->app->bind(ModeBBrowserPort::class, function ($app) {
+            if ($this->useFixtureModeBBrowser()) {
+                return $app->make(FixtureModeBBrowserAdapter::class);
+            }
+
+            return $app->make(HttpModeBBrowserAdapter::class);
+        });
+        $this->app->bind(ModeBStaffSessionPort::class, function ($app) {
             if ($this->useFixtureModeBBrowser()) {
                 return $app->make(FixtureModeBBrowserAdapter::class);
             }

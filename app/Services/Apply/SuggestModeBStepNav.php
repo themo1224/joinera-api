@@ -51,8 +51,18 @@ final class SuggestModeBStepNav
 
         $controls = $snapshot['controls'] ?? null;
         $controlsList = is_array($controls) ? $controls : [];
-        // Settle / cookie / tab / frame overlays may be screenshot-only — still judge from page_text + image.
-        if ($controlsList === [] && ! $settleMode && ! $cookieMode && ! $tabMode && ! $frameMode) {
+        $hasPageText = isset($snapshot['page_text']) && is_string($snapshot['page_text'])
+            && trim($snapshot['page_text']) !== '';
+        $hasScreenshot = is_string($snapshot['screenshot'] ?? null) || is_string($snapshot['image_url'] ?? null);
+        // Settle / cookie / tab / frame / entry overlays may be screenshot-only — still judge from page_text + image.
+        if (
+            $controlsList === []
+            && ! $settleMode
+            && ! $cookieMode
+            && ! $tabMode
+            && ! $frameMode
+            && ! ($entryMode && ($hasPageText || $hasScreenshot))
+        ) {
             return $this->refuse('ai_refuse');
         }
 
@@ -150,10 +160,11 @@ COOKIE;
         if ($entryMode) {
             $system .= <<<'ENTRY'
 
-Entry CTA mode (hints.entry_mode=true): this is a job marketing / landing page, not a filled wizard step.
+Entry CTA mode (hints.entry_mode=true): open-apply on a job marketing / landing page, OR recover when heuristics missed the form.
 - Prefer mid-page open-apply CTAs: "Jetzt bewerben", "Hier bewerben", "Apply now", "Online bewerben", "Online-Bewerbung", "Zur Bewerbung", "Zur Online-Bewerbung", "Jetzt bewerben Sie sich", "Bewerbung starten", or equivalent DE/EN wording.
 - If no Bewerben CTA exists yet (Ausbildung listing/overview), select the job card / stellenangebot link whose text best matches hints.listing_title (e.g. "Koch / Köchin").
 - When a screenshot is provided, use it to find the primary hero/mid-page apply button or the matching job card (not footer Jobs/Karriere).
+- If the screenshot/page already shows an apply wizard (upload/Attachment step, personal fields, Weiter/Next in ATS shell), use action "none" with refuse_reason "unsure" — caller will fill; do NOT invent a job-ad CTA.
 - Use action "next" for that open-apply or job-card control (not "final_submit").
 - NEVER choose Absenden/Submit, cookie consent, Login, LinkedIn/Xing Easy Apply, footer Jobs/Karriere nav, or mailto.
 ENTRY;
@@ -215,9 +226,10 @@ STUCKCOOKIE;
 
 Stuck recovery (hints.stuck=true): a previous Next/Weiter click did not advance the wizard.
 - Prefer a DIFFERENT control than the one that already failed (controls already exclude failed labels when possible).
-- Prefer "zum letzten Schritt", Absenden/Submit, or the clearest remaining advance CTA.
+- Prefer "zum letzten Schritt", Absenden/Submit, or the clearest remaining advance CTA (Weiter/Continue/Next).
 - Do not re-pick a carousel/marketing CTA that leaves the page unchanged.
 - Do not pick cookie/CMP pagination ("Gehe zur nächsten Seite", Cookiebot/OneTrust preference Next) — those are not wizard Next.
+- Do not pick wizard step tabs / section chrome alone (Lebenslauf, Persönliche Daten, Attachment, Unterlagen, Questions, Review) — those are not Next.
 - Still never choose Login/LinkedIn/Cancel/destructive.
 STUCK;
             }

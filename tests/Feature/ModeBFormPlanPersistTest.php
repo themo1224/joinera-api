@@ -181,6 +181,39 @@ class ModeBFormPlanPersistTest extends TestCase
         $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
     }
 
+    public function test_empty_document_upload_hard_fail_is_not_captcha_block(): void
+    {
+        config(['joinera.queues.apply' => 'apply']);
+
+        $this->app->instance(ModeBBrowserPort::class, new class implements ModeBBrowserPort
+        {
+            public function submit(int $userId, string $siteId, int $applicationId): ModeBBrowserResult
+            {
+                return ModeBBrowserResult::identityMismatch('empty_document_upload:Schulzeugnis', [
+                    'version' => 1,
+                    'ready' => false,
+                    'answers' => [],
+                ]);
+            }
+        });
+
+        $application = $this->makeReadyApplication();
+        $this->app->call([new SubmitApplicationJob($application->id), 'handle']);
+
+        $attempt = ApplyAttempt::query()->where('application_id', $application->id)->first();
+        $this->assertNotNull($attempt);
+        $this->assertSame('empty_document_upload:Schulzeugnis', $attempt->stop_reason);
+        $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
+        $this->assertSame(
+            0,
+            BlockEvent::query()
+                ->where('application_id', $application->id)
+                ->where('observed_kind', BlockEvent::KIND_CAPTCHA)
+                ->count(),
+            'empty_document_upload must never open a captcha BlockEvent',
+        );
+    }
+
     public function test_live_missing_info_labels_still_open_one_block(): void
     {
         config(['joinera.queues.apply' => 'apply']);

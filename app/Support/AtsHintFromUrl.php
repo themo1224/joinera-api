@@ -84,12 +84,18 @@ final class AtsHintFromUrl
             || str_contains($host, 'sapsf.')
             || str_ends_with($host, '.sapsf.eu')
             || str_ends_with($host, '.sapsf.com')
+            || str_contains($host, 'p78quickapply')
+            || str_contains($host, 'quickapply')
             || str_contains($haystack, 'successfactors.eu')
             || str_contains($haystack, 'successfactors.com')
             || str_contains($haystack, 'sapsf.eu')
             || str_contains($haystack, 'sapsf.com')
             || str_contains($haystack, 'career_job_req_id')
             || str_contains($haystack, '/talentcommunity/apply/')
+            || str_contains($haystack, 'p78quickapply')
+            || str_contains($haystack, 'quickapplyui')
+            || str_contains($haystack, 'sfrecruiting')
+            || preg_match('#\#/(attachment|personalinfo|personalinformation|jobdescription|questions|review)\b#i', $haystack) === 1
         ) {
             return self::BUCKET_SUCCESSFACTORS;
         }

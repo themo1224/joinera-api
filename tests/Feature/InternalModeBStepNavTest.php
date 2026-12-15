@@ -136,6 +136,31 @@ class InternalModeBStepNavTest extends TestCase
             ->assertJsonPath('confidence', 0.9);
     }
 
+    public function test_entry_mode_empty_controls_with_screenshot_still_calls_llm(): void
+    {
+        $fake = new FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'action' => 'none',
+            'confidence' => 0.9,
+            'control_id' => null,
+            'reason' => 'already on Attachment wizard',
+            'refuse_reason' => 'unsure',
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(LlmClient::class, $fake);
+
+        $snapshot = $this->sampleSnapshot();
+        $snapshot['controls'] = [];
+        $snapshot['page_text'] = 'Dokumente hochladen Attachment Weiter';
+        $snapshot['hints']['entry_mode'] = true;
+        $snapshot['screenshot'] = 'data:image/jpeg;base64,'.base64_encode('fake-jpeg-bytes');
+
+        $result = app(SuggestModeBStepNav::class)->handle($snapshot);
+
+        $this->assertSame('ai', $result['source']);
+        $this->assertSame('none', $result['action']);
+        $this->assertSame('unsure', $result['refuse_reason']);
+    }
+
     public function test_entry_mode_with_screenshot_sends_image_and_returns_next(): void
     {
         $captured = ['system' => null, 'user' => null, 'has_image' => false];

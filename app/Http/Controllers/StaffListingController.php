@@ -138,15 +138,19 @@ class StaffListingController extends Controller
         $ready = 0;
         $needsBetterLink = 0;
 
-        (clone $query)->orderBy('id')->chunkById(500, function ($chunk) use (&$ready, &$needsBetterLink): void {
-            foreach ($chunk as $listing) {
-                if ($this->classifyListingApplyLink->isReady($listing)) {
-                    $ready++;
-                } else {
-                    $needsBetterLink++;
+        // Rules-only + lean columns: never LLM-classify the full table on list.
+        (clone $query)
+            ->select(['id', 'source', 'apply_url', 'url'])
+            ->orderBy('id')
+            ->chunkById(500, function ($chunk) use (&$ready, &$needsBetterLink): void {
+                foreach ($chunk as $listing) {
+                    if ($this->classifyListingApplyLink->isReadyRulesOnly($listing)) {
+                        $ready++;
+                    } else {
+                        $needsBetterLink++;
+                    }
                 }
-            }
-        });
+            });
 
         $fixedThisWeek = (clone $query)
             ->where('apply_url_fixed_at', '>=', Carbon::now()->startOfWeek())
@@ -168,13 +172,16 @@ class StaffListingController extends Controller
     {
         $ids = [];
 
-        (clone $query)->orderBy('id')->chunkById(500, function ($chunk) use (&$ids, $status): void {
-            foreach ($chunk as $listing) {
-                if ($this->classifyListingApplyLink->status($listing) === $status) {
-                    $ids[] = (int) $listing->id;
+        (clone $query)
+            ->select(['id', 'source', 'apply_url', 'url'])
+            ->orderBy('id')
+            ->chunkById(500, function ($chunk) use (&$ids, $status): void {
+                foreach ($chunk as $listing) {
+                    if ($this->classifyListingApplyLink->rulesOnlyStatus($listing) === $status) {
+                        $ids[] = (int) $listing->id;
+                    }
                 }
-            }
-        });
+            });
 
         return $ids;
     }

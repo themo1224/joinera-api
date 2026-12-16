@@ -47,7 +47,8 @@ class BuildListingOpsItem
             'country' => $listing->country,
             'url' => $listing->url,
             'applyUrl' => $listing->apply_url,
-            'applyLinkStatus' => $this->classifyListingApplyLink->status($listing),
+            // Rules-only: list/detail must not call the LLM per row (wedges single-threaded serve).
+            'applyLinkStatus' => $this->classifyListingApplyLink->rulesOnlyStatus($listing),
             'applyUrlFixedAt' => $listing->apply_url_fixed_at?->toISOString(),
             'languageRequirement' => $listing->language_requirement,
             'educationRequirement' => $listing->education_requirement,

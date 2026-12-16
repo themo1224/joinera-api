@@ -34,6 +34,7 @@ class ClaimApplyingApplication
 {
     public function __construct(
         private readonly TransitionApplicationOnApplyOutcome $transition = new TransitionApplicationOnApplyOutcome,
+        private readonly ?ClassifyListingApplyLink $classifyListingApplyLink = null,
     ) {}
 
     public function handle(int $applicationId): ?ApplyAttempt
@@ -99,7 +100,13 @@ class ClaimApplyingApplication
                 $probeUrl = $application->listing?->apply_url ?: $application->listing?->url;
                 $source = (string) ($application->site ?: $application->listing?->source);
 
-                $reason = ApplyUrlPreference::companyApplyUrlIssue($source, is_string($probeUrl) ? $probeUrl : null);
+                // A2 — AI apply-URL gate with rule fail-closed backup.
+                $classifier = $this->classifyListingApplyLink ?? app(ClassifyListingApplyLink::class);
+                $reason = $classifier->claimIssue(
+                    $source,
+                    is_string($probeUrl) ? $probeUrl : null,
+                    $application->listing,
+                );
                 if ($reason !== null) {
                     return $this->finalizeHardFail($application, $reason);
                 }

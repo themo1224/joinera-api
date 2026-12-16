@@ -57,6 +57,42 @@ class StaffListingListTest extends TestCase
             ->assertJsonStructure(['listings' => [['url', 'firstSeenAt', 'lastSeenAt', 'postedAt']]]);
     }
 
+    public function test_list_does_not_call_apply_url_llm(): void
+    {
+        config(['joinera.mode_b.ai_apply_url.enabled' => true]);
+
+        $fake = new \App\Services\Ai\FakeLlmClient;
+        $fake->queueContent(json_encode([
+            'class' => 'homepage',
+            'confidence' => 0.99,
+            'reason' => 'must not be consulted for list',
+            'refuse_reason' => null,
+        ], JSON_THROW_ON_ERROR));
+        $this->app->instance(\App\Contracts\LlmClient::class, $fake);
+
+        $staff = User::factory()->staff()->create();
+        Listing::factory()->forSource('azubiyo')->create([
+            'title' => 'Ausbildung MFA Ready',
+            'category' => 'mfa',
+            'apply_url' => 'https://karriere.firma.example.test/jobs/1/bewerben',
+            'url' => 'https://www.azubiyo.de/stellen/ready',
+        ]);
+
+        $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/listings')
+            ->assertOk()
+            // Rules say ready; AI would have demoted to needs_better_link if consulted.
+            ->assertJsonPath('listings.0.applyLinkStatus', 'ready')
+            ->assertJsonPath('summary.ready', 1)
+            ->assertJsonPath('summary.needsBetterLink', 0);
+
+        $this->assertSame(
+            1,
+            $fake->pendingForcedCount(),
+            'List/summary must not consume LLM responses',
+        );
+    }
+
     public function test_list_filters_and_summarizes_apply_link_status(): void
     {
         $staff = User::factory()->staff()->create();

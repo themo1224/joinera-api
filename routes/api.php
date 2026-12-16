@@ -4,6 +4,7 @@ use App\Http\Controllers\ApplicantController;
 use App\Http\Controllers\ApplyLimitsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\IdentityReadinessController;
+use App\Http\Controllers\InternalModeBAgentDecideController;
 use App\Http\Controllers\InternalModeBBlockerClassifyController;
 use App\Http\Controllers\InternalModeBConfirmController;
 use App\Http\Controllers\InternalModeBContextController;
@@ -55,6 +56,7 @@ Route::prefix('v1')->group(function () {
         Route::post('confirm', InternalModeBConfirmController::class);
         Route::post('blocker-classify', InternalModeBBlockerClassifyController::class);
         Route::post('scene', InternalModeBSceneController::class);
+        Route::post('agent-decide', InternalModeBAgentDecideController::class);
         Route::post('staff-sessions/release', InternalModeBStaffSessionReleaseController::class);
         Route::post('staff-sessions/extend', InternalModeBStaffSessionExtendController::class);
     });

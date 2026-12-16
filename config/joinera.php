@@ -237,6 +237,30 @@ return [
             'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_BLOCKER_CLASSIFY_MAX_TOKENS', 400)),
             'model' => trim((string) env('JOINERA_MODE_B_AI_BLOCKER_CLASSIFY_MODEL', '')),
         ],
+        // A1 — AgentTurn tool decide (AI-first; heuristics fallback).
+        'ai_agent_decide' => [
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_AGENT_DECIDE', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_AGENT_DECIDE_MIN_CONFIDENCE', 0.65))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_AGENT_DECIDE_TIMEOUT', 20)),
+            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_AGENT_DECIDE_MAX_TOKENS', 220)),
+            'model' => trim((string) env('JOINERA_MODE_B_AI_AGENT_DECIDE_MODEL', '')),
+        ],
+        // A2 — Apply URL quality classify (text-only; cheap chain).
+        'ai_apply_url' => [
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_APPLY_URL', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_APPLY_URL_MIN_CONFIDENCE', 0.7))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_APPLY_URL_TIMEOUT', 15)),
+            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_APPLY_URL_MAX_TOKENS', 180)),
+            'model' => trim((string) env('JOINERA_MODE_B_AI_APPLY_URL_MODEL', '')),
+        ],
+        // A6 — Mailbox thank-you receipt classify (text-only).
+        'ai_mail_receipt' => [
+            'enabled' => ! $modeBAiHeuristicOnly && filter_var(env('JOINERA_MODE_B_AI_MAIL_RECEIPT', true), FILTER_VALIDATE_BOOLEAN),
+            'min_confidence' => max(0.0, min(1.0, (float) env('JOINERA_MODE_B_AI_MAIL_RECEIPT_MIN_CONFIDENCE', 0.75))),
+            'timeout' => max(3, (int) env('JOINERA_MODE_B_AI_MAIL_RECEIPT_TIMEOUT', 15)),
+            'max_tokens' => max(64, (int) env('JOINERA_MODE_B_AI_MAIL_RECEIPT_MAX_TOKENS', 200)),
+            'model' => trim((string) env('JOINERA_MODE_B_AI_MAIL_RECEIPT_MODEL', '')),
+        ],
     ],
     // P0-13 preparing_docs: cover (+ CV when category differs) via LlmClient + PdfRenderer.
     'docs' => [
@@ -358,6 +382,28 @@ return [
                 [
                     ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
+                ],
+            ),
+            'mode_b_agent_decide' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_AGENT_DECIDE',
+                [
+                    ['provider' => 'anthropic', 'model' => 'claude-sonnet-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4.1'],
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
+                ],
+            ),
+            'mode_b_apply_url' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_APPLY_URL',
+                [
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
+                    ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
+                ],
+            ),
+            'mode_b_mail_receipt' => \App\Support\AiTaskChain::fromEnv(
+                'JOINERA_AI_TASK_MODE_B_MAIL_RECEIPT',
+                [
+                    ['provider' => 'anthropic', 'model' => 'claude-haiku-5-5'],
                     ['provider' => 'openai', 'model' => 'gpt-4o-mini'],
                 ],
             ),

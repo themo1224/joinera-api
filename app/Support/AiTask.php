@@ -27,6 +27,12 @@ final class AiTask
 
     public const MODE_B_BLOCKER_CLASSIFY = 'mode_b_blocker_classify';
 
+    public const MODE_B_AGENT_DECIDE = 'mode_b_agent_decide';
+
+    public const MODE_B_APPLY_URL = 'mode_b_apply_url';
+
+    public const MODE_B_MAIL_RECEIPT = 'mode_b_mail_receipt';
+
     /**
      * @return list<string>
      */
@@ -43,6 +49,9 @@ final class AiTask
             self::MODE_B_CONFIRM,
             self::MODE_B_SCENE,
             self::MODE_B_BLOCKER_CLASSIFY,
+            self::MODE_B_AGENT_DECIDE,
+            self::MODE_B_APPLY_URL,
+            self::MODE_B_MAIL_RECEIPT,
         ];
     }
 }

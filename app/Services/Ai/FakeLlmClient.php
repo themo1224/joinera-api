@@ -20,6 +20,11 @@ class FakeLlmClient implements LlmClient
         $this->forcedContents[] = $content;
     }
 
+    public function pendingForcedCount(): int
+    {
+        return count($this->forcedContents);
+    }
+
     public function chat(array $messages, array $options = []): LlmChatResult
     {
         $lastUser = $this->extractUserText($messages);

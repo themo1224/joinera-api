@@ -58,6 +58,7 @@ class BuildBlockAlertOpsItem
                     ApplyStaffSession::STATUS_STAFF_CONNECTED,
                     ApplyStaffSession::STATUS_RESUMING,
                     ApplyStaffSession::STATUS_EXPIRED,
+                    ApplyStaffSession::STATUS_ABANDONED,
                 ])
                 ->orderByDesc('id')
                 ->first();

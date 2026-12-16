@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'claimed_at',
     'resumed_at',
     'abandoned_at',
+    'release_reason',
 ])]
 class ApplyStaffSession extends Model
 {
@@ -35,10 +36,20 @@ class ApplyStaffSession extends Model
 
     public const STATUS_COMPLETED = 'completed';
 
+    public const RELEASE_CAPACITY = 'capacity';
+
+    public const RELEASE_EXPIRED = 'expired';
+
+    public const RELEASE_WORKER_GONE = 'worker_gone';
+
+    public const RELEASE_ABANDONED = 'abandoned';
+
     public const RESIDUAL_KINDS = [
         BlockEvent::KIND_CAPTCHA,
         BlockEvent::KIND_LOGIN_WALL,
         BlockEvent::KIND_TWO_FACTOR,
+        BlockEvent::KIND_MISSING_INFO,
+        BlockEvent::KIND_SITE_BLOCKER,
     ];
 
     /**

@@ -26,6 +26,7 @@ class ExpireApplyStaffSessions
         foreach ($expired as $session) {
             $this->staffSessionPort->abandonStaffSession((string) $session->worker_session_id);
             $session->status = ApplyStaffSession::STATUS_EXPIRED;
+            $session->release_reason = ApplyStaffSession::RELEASE_EXPIRED;
             $session->save();
             $count++;
         }

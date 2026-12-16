@@ -7,6 +7,7 @@ use App\Models\ApplyStaffSession;
 use App\Services\Apply\AbandonApplyStaffSession;
 use App\Services\Apply\ClaimApplyStaffSession;
 use App\Services\Apply\ExtendApplyStaffSession;
+use App\Services\Apply\ProbeApplyStaffSessionLive;
 use App\Services\Apply\ResumeApplyStaffSession;
 use App\Services\BuildApplicationOpsItem;
 use App\Services\BuildApplyStaffSessionOpsItem;
@@ -22,6 +23,7 @@ class StaffApplyStaffSessionController extends Controller
         private readonly ResumeApplyStaffSession $resumeSession,
         private readonly AbandonApplyStaffSession $abandonSession,
         private readonly ExtendApplyStaffSession $extendSession,
+        private readonly ProbeApplyStaffSessionLive $probeLive,
     ) {}
 
     public function show(ApplyStaffSession $staffSession): JsonResponse
@@ -120,6 +122,30 @@ class StaffApplyStaffSessionController extends Controller
         return response()->json([
             'success' => true,
             'session' => $this->buildSession->handle($result['session']),
+        ]);
+    }
+
+    public function liveHealth(ApplyStaffSession $staffSession): JsonResponse
+    {
+        if (! $this->sessionVisible($staffSession)) {
+            return response()->json(['code' => 'not_found', 'message' => 'Not found.'], 404);
+        }
+
+        $result = $this->probeLive->handle($staffSession);
+        if (! $result['ok']) {
+            return response()->json([
+                'ok' => false,
+                'code' => $result['code'],
+                'message' => $this->messageFor($result['code']),
+            ], 422);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'alive' => $result['alive'],
+            'session' => $this->buildSession->handle($result['session']),
+            'viewport' => $result['viewport'],
+            'workerStatus' => $result['workerStatus'],
         ]);
     }
 

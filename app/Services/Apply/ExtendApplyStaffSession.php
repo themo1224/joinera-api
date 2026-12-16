@@ -48,6 +48,7 @@ class ExtendApplyStaffSession
         if ($workerExpires === null) {
             $this->staffSessionPort->abandonStaffSession((string) $session->worker_session_id);
             $session->status = ApplyStaffSession::STATUS_EXPIRED;
+            $session->release_reason = ApplyStaffSession::RELEASE_WORKER_GONE;
             $session->save();
 
             return ['ok' => false, 'code' => 'expired'];

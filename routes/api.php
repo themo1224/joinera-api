@@ -9,6 +9,8 @@ use App\Http\Controllers\InternalModeBConfirmController;
 use App\Http\Controllers\InternalModeBContextController;
 use App\Http\Controllers\InternalModeBFormMapController;
 use App\Http\Controllers\InternalModeBSceneController;
+use App\Http\Controllers\InternalModeBStaffSessionExtendController;
+use App\Http\Controllers\InternalModeBStaffSessionReleaseController;
 use App\Http\Controllers\InternalModeBStepNavController;
 use App\Http\Controllers\InternalModeBUnexpectedControlsController;
 use App\Http\Controllers\ListingImportController;
@@ -53,6 +55,8 @@ Route::prefix('v1')->group(function () {
         Route::post('confirm', InternalModeBConfirmController::class);
         Route::post('blocker-classify', InternalModeBBlockerClassifyController::class);
         Route::post('scene', InternalModeBSceneController::class);
+        Route::post('staff-sessions/release', InternalModeBStaffSessionReleaseController::class);
+        Route::post('staff-sessions/extend', InternalModeBStaffSessionExtendController::class);
     });
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -159,6 +163,8 @@ Route::prefix('v1')->group(function () {
         Route::post('staff-sessions/{staffSession}/abandon', [StaffApplyStaffSessionController::class, 'abandon'])
             ->middleware('staff');
         Route::post('staff-sessions/{staffSession}/extend', [StaffApplyStaffSessionController::class, 'extend'])
+            ->middleware('staff');
+        Route::post('staff-sessions/{staffSession}/live-health', [StaffApplyStaffSessionController::class, 'liveHealth'])
             ->middleware('staff');
 
         Route::get('ops/reports', [StaffOpsReportController::class, 'show'])->middleware('staff');

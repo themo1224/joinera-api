@@ -56,6 +56,7 @@ class CreateApplyStaffSessionFromChallenge
             $this->staffSessionPort->abandonStaffSession((string) $prior->worker_session_id);
             $prior->status = ApplyStaffSession::STATUS_ABANDONED;
             $prior->abandoned_at = now();
+            $prior->release_reason = ApplyStaffSession::RELEASE_ABANDONED;
             $prior->save();
         }
 
@@ -75,6 +76,19 @@ class CreateApplyStaffSessionFromChallenge
     private function residualKind(ModeBBrowserResult $result): ?string
     {
         $detail = strtolower(trim((string) ($result->detail ?? '')));
+        // Prefer explicit prefixes (missing_info:… before generic login substring matches).
+        if ($detail === BlockEvent::KIND_MISSING_INFO || str_starts_with($detail, 'missing_info')) {
+            return BlockEvent::KIND_MISSING_INFO;
+        }
+        // Agent stop / stuck → live Take over as site_blocker.
+        if (
+            $detail === 'agent_stuck'
+            || $detail === 'agent_stop_hard'
+            || $detail === 'agent_budget_exhausted'
+            || $detail === 'hard_fail'
+        ) {
+            return BlockEvent::KIND_SITE_BLOCKER;
+        }
         foreach (ApplyStaffSession::RESIDUAL_KINDS as $kind) {
             if ($detail === $kind || str_contains($detail, $kind)) {
                 return $kind;

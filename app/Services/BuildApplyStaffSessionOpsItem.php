@@ -18,6 +18,7 @@ class BuildApplyStaffSessionOpsItem
      *     pageUrl: string|null,
      *     expiresAt: string|null,
      *     claimedAt: string|null,
+     *     releaseReason: string|null,
      *     instructionKey: string
      * }
      */
@@ -42,6 +43,10 @@ class BuildApplyStaffSessionOpsItem
             $uiStatus = 'unavailable';
         }
 
+        $releaseReason = is_string($session->release_reason) && $session->release_reason !== ''
+            ? (string) $session->release_reason
+            : null;
+
         return [
             'id' => $session->id,
             'workerSessionId' => (string) $session->worker_session_id,
@@ -55,9 +60,11 @@ class BuildApplyStaffSessionOpsItem
                 : null,
             'expiresAt' => $session->expires_at?->toISOString(),
             'claimedAt' => $session->claimed_at?->toISOString(),
+            'releaseReason' => $releaseReason,
             'instructionKey' => match ((string) $session->kind) {
                 'login_wall' => 'login_wall',
                 'two_factor' => 'two_factor',
+                'missing_info' => 'missing_info',
                 default => 'captcha',
             },
         ];

@@ -29,6 +29,7 @@ class AbandonApplyStaffSession
 
         $session->status = ApplyStaffSession::STATUS_ABANDONED;
         $session->abandoned_at = now();
+        $session->release_reason = ApplyStaffSession::RELEASE_ABANDONED;
         $session->claimed_by = $actor->id;
         $session->save();
 

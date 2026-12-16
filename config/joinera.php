@@ -175,7 +175,7 @@ return [
             'ttl_minutes' => max(5, (int) env('JOINERA_MODE_B_STAFF_PARK_TTL_MINUTES', 15)),
             'continue_timeout' => max(30, (int) env('JOINERA_MODE_B_STAFF_CONTINUE_TIMEOUT', 180)),
             'abandon_timeout' => max(5, (int) env('JOINERA_MODE_B_STAFF_ABANDON_TIMEOUT', 30)),
-            'max_open' => max(1, (int) env('JOINERA_MODE_B_STAFF_PARK_MAX', 1)),
+            'max_open' => max(1, (int) env('JOINERA_MODE_B_STAFF_PARK_MAX', 4)),
         ],
         // Optional until profiles.phone exists — Softgarden often requires Telefon.
         'fallback_phone' => (string) env('JOINERA_MODE_B_FALLBACK_PHONE', ''),

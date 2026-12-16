@@ -87,6 +87,14 @@ class StaffLiveTakeoverSessionTest extends TestCase
         $show->assertJsonPath('staffSession.status', 'waiting_staff');
         $show->assertJsonPath('staffSession.kind', 'captcha');
 
+        config(['joinera.mode_b.worker_url' => 'http://mode-b-worker.test']);
+        \Illuminate\Support\Facades\Http::fake([
+            'http://mode-b-worker.test/live/*/meta' => \Illuminate\Support\Facades\Http::response([
+                'ok' => true,
+                'status' => 'waiting_staff',
+            ], 200),
+        ]);
+
         $claim = $this->actingAs($staff, 'sanctum')
             ->postJson('/api/v1/staff-sessions/'.$session->id.'/claim');
         $claim->assertOk();
@@ -311,5 +319,133 @@ class StaffLiveTakeoverSessionTest extends TestCase
             ->postJson('/api/v1/staff-sessions/'.$session->id.'/extend');
         $extend->assertStatus(410);
         $extend->assertJsonPath('code', 'expired');
+    }
+
+    public function test_worker_release_marks_session_unavailable_with_capacity_reason(): void
+    {
+        config(['joinera.mode_b.worker_secret' => 'worker-secret']);
+
+        $applicant = User::factory()->create(['role' => Role::User]);
+        $application = Application::factory()->create([
+            'user_id' => $applicant->id,
+            'site' => 'company',
+            'status' => ApplicationStatus::Paused,
+        ]);
+        $session = ApplyStaffSession::query()->create([
+            'worker_session_id' => '55555555-5555-5555-5555-555555555555',
+            'application_id' => $application->id,
+            'block_event_id' => null,
+            'apply_attempt_id' => null,
+            'kind' => 'captcha',
+            'status' => ApplyStaffSession::STATUS_WAITING_STAFF,
+            'live_view_url' => 'http://127.0.0.1:3911/live/55555555-5555-5555-5555-555555555555',
+            'page_url' => null,
+            'expires_at' => now()->addMinutes(10),
+        ]);
+
+        $this->withHeader('X-Mode-B-Worker-Secret', 'worker-secret')
+            ->postJson('/api/v1/internal/mode-b/staff-sessions/release', [
+                'worker_session_id' => (string) $session->worker_session_id,
+                'reason' => 'capacity',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('session.releaseReason', 'capacity')
+            ->assertJsonPath('session.status', 'unavailable');
+
+        $session->refresh();
+        $this->assertSame(ApplyStaffSession::STATUS_ABANDONED, $session->status);
+        $this->assertSame(ApplyStaffSession::RELEASE_CAPACITY, $session->release_reason);
+
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $show = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications/'.$application->id);
+        $show->assertOk();
+        $show->assertJsonPath('staffSession.status', 'unavailable');
+        $show->assertJsonPath('staffSession.releaseReason', 'capacity');
+    }
+
+    public function test_live_health_marks_worker_gone_when_meta_missing(): void
+    {
+        config(['joinera.mode_b.worker_url' => 'http://mode-b-worker.test']);
+
+        $applicant = User::factory()->create(['role' => Role::User]);
+        $application = Application::factory()->create([
+            'user_id' => $applicant->id,
+            'site' => 'company',
+            'status' => ApplicationStatus::Paused,
+        ]);
+        $workerId = '66666666-6666-6666-6666-666666666666';
+        $session = ApplyStaffSession::query()->create([
+            'worker_session_id' => $workerId,
+            'application_id' => $application->id,
+            'block_event_id' => null,
+            'apply_attempt_id' => null,
+            'kind' => 'login_wall',
+            'status' => ApplyStaffSession::STATUS_WAITING_STAFF,
+            'live_view_url' => 'http://127.0.0.1:3911/live/'.$workerId,
+            'page_url' => null,
+            'expires_at' => now()->addMinutes(10),
+        ]);
+
+        \Illuminate\Support\Facades\Http::fake([
+            'http://mode-b-worker.test/live/'.$workerId.'/meta' => \Illuminate\Support\Facades\Http::response([
+                'ok' => false,
+                'detail' => 'staff_session_missing',
+            ], 200),
+        ]);
+
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $health = $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/staff-sessions/'.$session->id.'/live-health');
+        $health->assertOk();
+        $health->assertJsonPath('ok', true);
+        $health->assertJsonPath('alive', false);
+        $health->assertJsonPath('session.releaseReason', 'worker_gone');
+
+        $session->refresh();
+        $this->assertSame(ApplyStaffSession::STATUS_ABANDONED, $session->status);
+        $this->assertSame(ApplyStaffSession::RELEASE_WORKER_GONE, $session->release_reason);
+    }
+
+    public function test_claim_rejects_when_worker_park_is_gone(): void
+    {
+        config(['joinera.mode_b.worker_url' => 'http://mode-b-worker.test']);
+
+        $applicant = User::factory()->create(['role' => Role::User]);
+        $application = Application::factory()->create([
+            'user_id' => $applicant->id,
+            'site' => 'company',
+            'status' => ApplicationStatus::Paused,
+        ]);
+        $workerId = '77777777-7777-7777-7777-777777777777';
+        $session = ApplyStaffSession::query()->create([
+            'worker_session_id' => $workerId,
+            'application_id' => $application->id,
+            'block_event_id' => null,
+            'apply_attempt_id' => null,
+            'kind' => 'captcha',
+            'status' => ApplyStaffSession::STATUS_WAITING_STAFF,
+            'live_view_url' => 'http://127.0.0.1:3911/live/'.$workerId,
+            'page_url' => null,
+            'expires_at' => now()->addMinutes(10),
+        ]);
+
+        \Illuminate\Support\Facades\Http::fake([
+            'http://mode-b-worker.test/live/'.$workerId.'/meta' => \Illuminate\Support\Facades\Http::response([
+                'ok' => false,
+                'detail' => 'staff_session_missing',
+            ], 200),
+        ]);
+
+        $staff = User::factory()->create(['role' => Role::Staff]);
+        $claim = $this->actingAs($staff, 'sanctum')
+            ->postJson('/api/v1/staff-sessions/'.$session->id.'/claim');
+        $claim->assertStatus(409);
+        $claim->assertJsonPath('code', 'unavailable');
+
+        $session->refresh();
+        $this->assertSame(ApplyStaffSession::STATUS_ABANDONED, $session->status);
+        $this->assertSame(ApplyStaffSession::RELEASE_WORKER_GONE, $session->release_reason);
     }
 }

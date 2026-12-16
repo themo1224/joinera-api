@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\ApplyAttemptKind;
 use App\Enums\DocsFailureCode;
 use App\Enums\MatchHardSkipReason;
 use App\Models\Application;
+use App\Models\ApplyAttempt;
 use App\Models\CandidateListingMatch;
 use App\Models\DocArtifact;
 use App\Models\Listing;
@@ -273,5 +275,40 @@ class StaffApplicationListTest extends TestCase
             ->assertJsonPath('offset', 2)
             ->assertJsonPath('limit', 2)
             ->assertJsonCount(1, 'applications');
+    }
+
+    public function test_list_orders_by_latest_apply_attempt(): void
+    {
+        $staff = User::factory()->staff()->create();
+        $candidate = User::factory()->create();
+
+        // Higher application id, but older / no recent attempt.
+        $olderApp = Application::factory()->for($candidate)->paused()->create();
+        $newerApp = Application::factory()->for($candidate)->paused()->create();
+        $noAttemptApp = Application::factory()->for($candidate)->queued()->create();
+
+        ApplyAttempt::factory()->create([
+            'application_id' => $olderApp->id,
+            'kind' => ApplyAttemptKind::HardFail,
+            'stop_reason' => 'missing_info:Telefon',
+        ]);
+        // Latest attempt belongs to the lower-id application → should list first.
+        ApplyAttempt::factory()->create([
+            'application_id' => $newerApp->id,
+            'kind' => ApplyAttemptKind::Challenge,
+            'stop_reason' => 'captcha',
+        ]);
+        ApplyAttempt::factory()->create([
+            'application_id' => $olderApp->id,
+            'kind' => ApplyAttemptKind::HardFail,
+            'stop_reason' => 'missing_info:empty_required_select',
+        ]);
+
+        $ids = $this->actingAs($staff, 'sanctum')
+            ->getJson('/api/v1/applications')
+            ->assertOk()
+            ->json('applications.*.id');
+
+        $this->assertSame([$olderApp->id, $newerApp->id, $noAttemptApp->id], $ids);
     }
 }

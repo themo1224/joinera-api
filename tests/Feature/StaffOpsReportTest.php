@@ -193,6 +193,7 @@ class StaffOpsReportTest extends TestCase
                             'nonResidualKinds',
                             'openBlocksByKind',
                             'missingInfoOpenBlocks',
+                            'takeoverOutcomes',
                         ],
                     ],
                     'liveThankYou14d' => [
@@ -215,6 +216,7 @@ class StaffOpsReportTest extends TestCase
                         'dropOff',
                         'afterEntryCta',
                         'aiCost',
+                        'aiDecide',
                     ],
                     'agentFunnel14d' => [
                         'windowDays',
@@ -223,6 +225,7 @@ class StaffOpsReportTest extends TestCase
                         'dropOff',
                         'afterEntryCta',
                         'aiCost',
+                        'aiDecide',
                     ],
                 ],
                 'funnel' => [['status', 'count']],

@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Enums\ApplyAttemptKind;
 use App\Models\ApplyAttempt;
+use App\Models\ApplyStaffSession;
 use App\Models\BlockEvent;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -55,7 +56,17 @@ class ModeBThankYouKpi
      *         residualKinds: array{login_wall: int, two_factor: int, captcha: int},
      *         nonResidualKinds: array{cookie_wall: int},
      *         openBlocksByKind: list<array{kind: string, count: int}>,
-     *         missingInfoOpenBlocks: int
+     *         missingInfoOpenBlocks: int,
+     *         takeoverOutcomes: array{
+     *             sessionCount: int,
+     *             resumedAiCount: int,
+     *             markSubmittedCount: int,
+     *             deadOnOpenCount: int,
+     *             expiredCount: int,
+     *             abandonedByStaffCount: int,
+     *             deadOnOpenRate: float|null,
+     *             resumedAiRate: float|null
+     *         }
      *     }
      * }
      */
@@ -136,7 +147,7 @@ class ModeBThankYouKpi
                 'meetsStretchTarget' => $sfCount > 0 ? ($sfRate !== null && $sfRate >= 0.7) : null,
             ],
             'plan43Signals' => $this->plan43Signals($eligible),
-            'staffResidual' => $this->staffResidual($eligible, $eligibleCount),
+            'staffResidual' => $this->staffResidual($eligible, $eligibleCount, $windowDays),
         ];
     }
 
@@ -198,10 +209,20 @@ class ModeBThankYouKpi
      *     residualKinds: array{login_wall: int, two_factor: int, captcha: int},
      *     nonResidualKinds: array{cookie_wall: int},
      *     openBlocksByKind: list<array{kind: string, count: int}>,
-     *     missingInfoOpenBlocks: int
+     *     missingInfoOpenBlocks: int,
+     *     takeoverOutcomes: array{
+     *         sessionCount: int,
+     *         resumedAiCount: int,
+     *         markSubmittedCount: int,
+     *         deadOnOpenCount: int,
+     *         expiredCount: int,
+     *         abandonedByStaffCount: int,
+     *         deadOnOpenRate: float|null,
+     *         resumedAiRate: float|null
+     *     }
      * }
      */
-    private function staffResidual(Collection $eligible, int $eligibleCount): array
+    private function staffResidual(Collection $eligible, int $eligibleCount, int $windowDays = 7): array
     {
         $residualKinds = [
             BlockEvent::KIND_LOGIN_WALL => 0,
@@ -256,6 +277,71 @@ class ModeBThankYouKpi
             'nonResidualKinds' => $nonResidualKinds,
             'openBlocksByKind' => $openBlocksByKind,
             'missingInfoOpenBlocks' => (int) ($openByKind[BlockEvent::KIND_MISSING_INFO] ?? 0),
+            'takeoverOutcomes' => $this->takeoverOutcomes($windowDays),
+        ];
+    }
+
+    /**
+     * Staff live takeover outcomes in the same KPI window (created_at).
+     *
+     * @return array{
+     *     sessionCount: int,
+     *     resumedAiCount: int,
+     *     markSubmittedCount: int,
+     *     deadOnOpenCount: int,
+     *     expiredCount: int,
+     *     abandonedByStaffCount: int,
+     *     deadOnOpenRate: float|null,
+     *     resumedAiRate: float|null
+     * }
+     */
+    private function takeoverOutcomes(int $windowDays): array
+    {
+        /** @var Collection<int, ApplyStaffSession> $sessions */
+        $sessions = ApplyStaffSession::query()
+            ->with(['application:id,manually_completed_at'])
+            ->where('created_at', '>=', now()->subDays(max(1, $windowDays)))
+            ->orderByDesc('id')
+            ->get();
+
+        $sessionCount = $sessions->count();
+        $resumedAi = 0;
+        $markSubmitted = 0;
+        $deadOnOpen = 0;
+        $expired = 0;
+        $abandonedByStaff = 0;
+
+        foreach ($sessions as $session) {
+            $reason = is_string($session->release_reason) ? $session->release_reason : '';
+            if ($session->status === ApplyStaffSession::STATUS_COMPLETED || $session->resumed_at !== null) {
+                $resumedAi++;
+            }
+            if ($session->application?->manually_completed_at !== null) {
+                $markSubmitted++;
+            }
+            if (in_array($reason, [
+                ApplyStaffSession::RELEASE_CAPACITY,
+                ApplyStaffSession::RELEASE_WORKER_GONE,
+            ], true)) {
+                $deadOnOpen++;
+            }
+            if ($session->status === ApplyStaffSession::STATUS_EXPIRED || $reason === ApplyStaffSession::RELEASE_EXPIRED) {
+                $expired++;
+            }
+            if ($reason === ApplyStaffSession::RELEASE_ABANDONED) {
+                $abandonedByStaff++;
+            }
+        }
+
+        return [
+            'sessionCount' => $sessionCount,
+            'resumedAiCount' => $resumedAi,
+            'markSubmittedCount' => $markSubmitted,
+            'deadOnOpenCount' => $deadOnOpen,
+            'expiredCount' => $expired,
+            'abandonedByStaffCount' => $abandonedByStaff,
+            'deadOnOpenRate' => $sessionCount > 0 ? round($deadOnOpen / $sessionCount, 4) : null,
+            'resumedAiRate' => $sessionCount > 0 ? round($resumedAi / $sessionCount, 4) : null,
         ];
     }
 

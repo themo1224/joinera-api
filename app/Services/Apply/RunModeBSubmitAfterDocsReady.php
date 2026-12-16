@@ -27,6 +27,7 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
     public function __construct(
         private readonly ModeBBrowserPort $browser,
         private readonly SnapshotApplicationDocsForSend $snapshotDocs,
+        // Must be container-injected (needs ModeBStaffSessionPort). Never default-construct.
         private readonly CreateApplyStaffSessionFromChallenge $createStaffSession,
         private readonly TransitionApplicationOnApplyOutcome $transition = new TransitionApplicationOnApplyOutcome,
         private readonly ApplyRetryCircuitBreaker $circuitBreaker = new ApplyRetryCircuitBreaker,
@@ -305,6 +306,21 @@ class RunModeBSubmitAfterDocsReady implements ModeBSubmitAfterDocsReady
 
         if (in_array($raw, [BlockEvent::KIND_SITE_BLOCKER, 'site-blocker', 'blocker'], true)) {
             return BlockEvent::KIND_SITE_BLOCKER;
+        }
+
+        // Agent gave up — Staff live Take over (parked as site_blocker).
+        if (in_array($raw, [
+            'agent_stuck',
+            'agent_stop_hard',
+            'agent_budget_exhausted',
+            'hard_fail',
+        ], true)) {
+            return BlockEvent::KIND_SITE_BLOCKER;
+        }
+
+        // Opaque company-form gaps park as missing_info (Staff live Take over).
+        if ($raw === BlockEvent::KIND_MISSING_INFO || str_starts_with($raw, 'missing_info')) {
+            return BlockEvent::KIND_MISSING_INFO;
         }
 
         if (

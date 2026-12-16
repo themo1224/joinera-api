@@ -35,8 +35,16 @@ final class ModeBFailureCatalog
 
         if (str_starts_with(strtolower($raw), 'missing_info:')) {
             $labels = trim(substr($raw, strlen('missing_info:')));
-            $parts = array_values(array_filter(array_map('trim', explode('|', $labels)), static fn ($s) => $s !== ''));
-            $pretty = $parts !== [] ? implode(', ', $parts) : 'required fields';
+            $parts = [];
+            foreach (explode('|', $labels) as $chunk) {
+                $label = trim($chunk);
+                if ($label === '') {
+                    continue;
+                }
+                $parts[] = MissingInfoProfileTargets::humanizeLabel($label);
+            }
+            $parts = array_values(array_filter($parts, static fn ($s) => $s !== ''));
+            $pretty = $parts !== [] ? implode(', ', $parts) : 'Required field';
 
             return self::entry(
                 code: 'missing_info',
@@ -340,6 +348,13 @@ final class ModeBFailureCatalog
                 'block',
                 true,
             ),
+            'agent_stop_hard' => self::entry(
+                'agent_stop_hard',
+                'Apply agent stopped on this company form — Take over the live browser or finish by hand',
+                'Apply-Agent hat auf diesem Firmenformular gestoppt — Live-Browser übernehmen oder manuell fertigstellen',
+                'block',
+                true,
+            ),
             'agent_budget_exhausted' => self::entry(
                 'agent_budget_exhausted',
                 'Apply AI budget exhausted before the form was completed — Staff must finish',
@@ -377,9 +392,16 @@ final class ModeBFailureCatalog
             ),
             'other' => self::entry(
                 'other',
-                'After submit, page showed no thank-you and no clear next action (honest stop)',
-                'Nach Absenden keine Danke-Seite und kein klarer nächster Schritt (ehrlicher Stopp)',
+                'AI page judge found no thank-you and no clear next action (honest stop)',
+                'KI-Seitenurteil: keine Danke-Seite und kein klarer nächster Schritt (ehrlicher Stopp)',
                 'hard',
+                false,
+            ),
+            'page_unclear' => self::entry(
+                'page_unclear',
+                'AI page judge: not a captcha/login wall yet — will auto-retry navigation',
+                'KI-Seitenurteil: noch keine Captcha-/Login-Wand — Navigation wird erneut versucht',
+                'warn',
                 false,
             ),
             'form_still_open' => self::entry(

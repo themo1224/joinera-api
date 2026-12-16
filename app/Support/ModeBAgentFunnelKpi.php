@@ -36,6 +36,12 @@ final class ModeBAgentFunnelKpi
      *         p95BudgetUsed: float|null,
      *         atOrOverMax: int,
      *         budgetExhaustedStops: int
+     *     },
+     *     aiDecide: array{
+     *         attemptsWithDecide: int,
+     *         aiTurns: int,
+     *         heuristicTurns: int,
+     *         aiShare: float|null
      *     }
      * }
      */
@@ -61,6 +67,9 @@ final class ModeBAgentFunnelKpi
         $atOrOverMax = 0;
         $budgetExhaustedStops = 0;
         $attemptsWithBudget = 0;
+        $attemptsWithDecide = 0;
+        $aiDecideTurns = 0;
+        $heuristicDecideTurns = 0;
 
         foreach ($eligible as $attempt) {
             $plan = is_array($attempt->form_plan) ? $attempt->form_plan : [];
@@ -114,6 +123,40 @@ final class ModeBAgentFunnelKpi
             if ($stop === 'agent_budget_exhausted' || str_starts_with($stop, 'agent_budget_exhausted:')) {
                 $budgetExhaustedStops++;
             }
+
+            // A8 — ai_decide_source mix from agent_turns / ai_total.
+            $agentTurns = is_array($plan['agent_turns'] ?? null) ? $plan['agent_turns'] : [];
+            $sawDecide = false;
+            foreach ($agentTurns as $turn) {
+                if (! is_array($turn)) {
+                    continue;
+                }
+                $src = isset($turn['ai_decide_source']) && is_string($turn['ai_decide_source'])
+                    ? strtolower(trim($turn['ai_decide_source']))
+                    : '';
+                if ($src === 'ai') {
+                    $aiDecideTurns++;
+                    $sawDecide = true;
+                } elseif ($src === 'heuristic') {
+                    $heuristicDecideTurns++;
+                    $sawDecide = true;
+                }
+            }
+            if (! $sawDecide) {
+                $last = is_string($aiTotal['ai_decide_source_last'] ?? null)
+                    ? strtolower(trim($aiTotal['ai_decide_source_last']))
+                    : '';
+                if ($last === 'ai') {
+                    $aiDecideTurns++;
+                    $sawDecide = true;
+                } elseif ($last === 'heuristic') {
+                    $heuristicDecideTurns++;
+                    $sawDecide = true;
+                }
+            }
+            if ($sawDecide) {
+                $attemptsWithDecide++;
+            }
         }
 
         $dropOff = [];
@@ -132,6 +175,8 @@ final class ModeBAgentFunnelKpi
             ? null
             : round($budgetUsedSamples[(int) max(0, (int) ceil(count($budgetUsedSamples) * 0.95) - 1)], 2);
 
+        $decideTotal = $aiDecideTurns + $heuristicDecideTurns;
+
         return [
             'windowDays' => $windowDays,
             'eligibleAttempts' => $eligible->count(),
@@ -148,6 +193,12 @@ final class ModeBAgentFunnelKpi
                 'p95BudgetUsed' => $p95,
                 'atOrOverMax' => $atOrOverMax,
                 'budgetExhaustedStops' => $budgetExhaustedStops,
+            ],
+            'aiDecide' => [
+                'attemptsWithDecide' => $attemptsWithDecide,
+                'aiTurns' => $aiDecideTurns,
+                'heuristicTurns' => $heuristicDecideTurns,
+                'aiShare' => $decideTotal > 0 ? round($aiDecideTurns / $decideTotal, 4) : null,
             ],
         ];
     }

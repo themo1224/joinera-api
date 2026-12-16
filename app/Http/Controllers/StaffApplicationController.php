@@ -27,9 +27,13 @@ class StaffApplicationController extends Controller
         $limit = min(100, max(1, (int) $request->integer('limit', 20)));
         $offset = ($page - 1) * $limit;
 
+        // Newest apply attempt first (Staff triage); apps with no attempts fall to the bottom.
         $query = Application::query()
             ->whereHas('user', fn ($q) => $q->where('role', Role::User))
             ->with(['user', 'listing', 'candidateListingMatch', 'docArtifacts', 'applyAttempts'])
+            ->orderByRaw(
+                '(select max(id) from apply_attempts where apply_attempts.application_id = applications.id) desc',
+            )
             ->orderByDesc('id');
 
         $statuses = $request->statuses();

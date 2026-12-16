@@ -131,8 +131,9 @@ final class SuggestModeBFormMap
         }
 
         $system = <<<'PROMPT'
-You are Joinera Mode B form mapper for German (DE) company career apply forms.
-Given scrubbed form fields and a Candidate pack, map each unmapped field to a grounded value.
+You are Joinera Mode B form mapper for German (DE) company career / Ausbildung apply forms.
+Given scrubbed form fields and a Candidate pack (including Staff About "Label: value" lines and prior answers), map each unmapped field to a grounded value.
+Prefer reusing Staff-labeled answers and prior answers_all values over leaving required fields for staff.
 
 Return ONLY compact JSON:
 {

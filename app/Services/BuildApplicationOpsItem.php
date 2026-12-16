@@ -9,6 +9,7 @@ use App\Models\ApplyAttempt;
 use App\Models\ApplyStaffSession;
 use App\Models\BlockEvent;
 use App\Models\DocArtifact;
+use App\Models\SiteIdentity;
 use App\Support\MissingInfoProfileTargets;
 use App\Support\ModeBFailureCatalog;
 use Illuminate\Support\Collection;
@@ -79,6 +80,7 @@ class BuildApplicationOpsItem
             ->orderByDesc('id')
             ->value('observed_kind');
 
+        // Include abandoned so Staff still sees why live died (capacity / worker_gone).
         $staffSessionModel = ApplyStaffSession::query()
             ->where('application_id', $application->id)
             ->whereIn('status', [
@@ -86,9 +88,15 @@ class BuildApplicationOpsItem
                 ApplyStaffSession::STATUS_STAFF_CONNECTED,
                 ApplyStaffSession::STATUS_RESUMING,
                 ApplyStaffSession::STATUS_EXPIRED,
+                ApplyStaffSession::STATUS_ABANDONED,
             ])
             ->orderByDesc('id')
             ->first();
+
+        $siteIdentityId = SiteIdentity::query()
+            ->where('user_id', $application->user_id)
+            ->where('site', $application->site)
+            ->value('id');
 
         $missingInfo = $this->missingInfoPayload(
             (int) $application->user_id,
@@ -141,6 +149,7 @@ class BuildApplicationOpsItem
             'currentApplyUrl' => $currentApplyUrl,
             'blockPaused' => $blockPaused,
             'openBlockKind' => is_string($openBlockKind) ? $openBlockKind : null,
+            'siteIdentityId' => $siteIdentityId !== null ? (int) $siteIdentityId : null,
             'staffSession' => $staffSessionModel instanceof ApplyStaffSession
                 ? $this->buildStaffSession->handle($staffSessionModel)
                 : null,
@@ -176,17 +185,42 @@ class BuildApplicationOpsItem
     {
         $stop = is_array($latestAttemptRow) ? ($latestAttemptRow['stopReason'] ?? null) : null;
         $labels = MissingInfoProfileTargets::labelsFromStopReason(is_string($stop) ? $stop : null);
+        // Credential-only stops (username|password) are login_wall — no About Need card.
+        if (
+            $labels === []
+            && is_string($stop)
+            && str_starts_with(strtolower($stop), 'missing_info:')
+        ) {
+            $rawLabels = [];
+            foreach (explode('|', trim(substr($stop, strlen('missing_info:')))) as $chunk) {
+                $label = trim($chunk);
+                if ($label !== '') {
+                    $rawLabels[] = $label;
+                }
+            }
+            $allCredentials = $rawLabels !== [];
+            foreach ($rawLabels as $rawLabel) {
+                if (! MissingInfoProfileTargets::isCredentialLabel($rawLabel)) {
+                    $allCredentials = false;
+                    break;
+                }
+            }
+            if ($allCredentials) {
+                return null;
+            }
+        }
         if ($labels === [] && ($latestAttemptRow['failureCode'] ?? null) !== 'missing_info') {
             return null;
         }
         if ($labels === [] && str_starts_with(strtolower((string) $stop), 'missing_info:')) {
-            $labels = ['required fields'];
+            $labels = ['Required field'];
         }
         if ($labels === []) {
             return null;
         }
 
         $formPlan = is_array($latestAttemptModel?->form_plan) ? $latestAttemptModel->form_plan : null;
+        $labels = $this->preferReadableMissingLabels($labels, $formPlan);
         $unmapped = MissingInfoProfileTargets::unmappedLabels($labels);
         $targets = MissingInfoProfileTargets::targetsFor($labels, $formPlan);
         // Pure unmapped stops keep an empty target list; profileHref still highlights About.
@@ -308,6 +342,63 @@ class BuildApplicationOpsItem
         }
 
         return $out;
+    }
+
+    /**
+     * Prefer form_plan.missing labels when the stop_reason only had trap machine codes / opaque ids.
+     *
+     * @param  list<string>  $labels
+     * @param  array<string, mixed>|null  $formPlan
+     * @return list<string>
+     */
+    private function preferReadableMissingLabels(array $labels, ?array $formPlan): array
+    {
+        $humanized = [];
+        foreach ($labels as $label) {
+            $h = MissingInfoProfileTargets::humanizeLabel($label);
+            if ($h !== '') {
+                $humanized[] = $h;
+            }
+        }
+        if ($humanized === []) {
+            return $labels;
+        }
+
+        $allWeak = true;
+        foreach ($labels as $label) {
+            if (! MissingInfoProfileTargets::isWeakLabel($label)) {
+                $allWeak = false;
+                break;
+            }
+        }
+        if (! $allWeak) {
+            return array_values(array_unique($humanized));
+        }
+
+        $planLabels = [];
+        $missing = is_array($formPlan['missing'] ?? null) ? $formPlan['missing'] : [];
+        foreach ($missing as $row) {
+            if (! is_array($row)) {
+                continue;
+            }
+            $raw = isset($row['label']) && is_string($row['label']) ? trim($row['label']) : '';
+            if ($raw === '') {
+                continue;
+            }
+            $h = MissingInfoProfileTargets::humanizeLabel($raw);
+            if ($h === '' || MissingInfoProfileTargets::isWeakLabel($raw)) {
+                continue;
+            }
+            if (MissingInfoProfileTargets::isCredentialLabel($h)) {
+                continue;
+            }
+            $planLabels[] = $h;
+        }
+        if ($planLabels !== []) {
+            return array_values(array_unique(array_slice($planLabels, 0, 8)));
+        }
+
+        return array_values(array_unique($humanized));
     }
 
     /**

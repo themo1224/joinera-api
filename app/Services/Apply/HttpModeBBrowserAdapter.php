@@ -162,9 +162,6 @@ class HttpModeBBrowserAdapter implements ModeBBrowserPort, ModeBStaffSessionPort
     {
         $outcomeRaw = is_string($payload['outcome'] ?? null) ? $payload['outcome'] : '';
         $outcome = ModeBBrowserOutcome::tryFrom($outcomeRaw);
-        if ($outcome === null) {
-            return ModeBBrowserResult::retryable('worker_invalid_outcome');
-        }
 
         $confirmation = isset($payload['confirmation_reference']) && is_string($payload['confirmation_reference'])
             ? $payload['confirmation_reference']
@@ -184,6 +181,18 @@ class HttpModeBBrowserAdapter implements ModeBBrowserPort, ModeBStaffSessionPort
         $expiresAt = isset($payload['expires_at']) && is_string($payload['expires_at'])
             ? $payload['expires_at']
             : null;
+
+        // Worker may emit hard_fail (agent stop). Treat as Staff hard stop, not soft retry.
+        if ($outcome === null && $outcomeRaw === 'hard_fail') {
+            return ModeBBrowserResult::identityMismatch(
+                $detail !== null && $detail !== '' ? $detail : 'hard_fail',
+                $formPlan,
+            );
+        }
+
+        if ($outcome === null) {
+            return ModeBBrowserResult::retryable('worker_invalid_outcome');
+        }
 
         return match ($outcome) {
             ModeBBrowserOutcome::Success => ModeBBrowserResult::success(

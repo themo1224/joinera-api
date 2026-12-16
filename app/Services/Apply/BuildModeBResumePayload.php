@@ -51,11 +51,15 @@ final class BuildModeBResumePayload
 
         // Absenden claimed but the form never left → re-fill/resubmit (mid_flow/cold),
         // never burn a confirm_only poll on an obviously open form.
+        // missing_info after Absenden (hrpuls Pflichtfelder / Anschreiben*) is the same:
+        // the apply form is still open — confirm_only would land on a stale listing CTA.
         $formStillOpenStop =
             $stop === 'form_still_open'
             || Str::startsWith($stop, 'form_still_open:')
             || $stop === 'form_validation'
-            || Str::startsWith($stop, 'form_validation:');
+            || Str::startsWith($stop, 'form_validation:')
+            || $stop === 'missing_info'
+            || Str::startsWith($stop, 'missing_info:');
 
         // One confirm_only pass after Absenden; if that pass already failed thank-you
         // detection, cold-start instead of looping confirm_only forever (false
@@ -181,21 +185,10 @@ final class BuildModeBResumePayload
      */
     private function confirmOnlyAlreadyExhausted(array $plan, string $stop): bool
     {
-        // After one confirm_only poll, cold-start whether thank-you missed or the
-        // page still looks like an open form (form_validation / same-URL SPA).
-        $exhaustStops =
-            $stop === 'confirmation_not_found'
-            || Str::startsWith($stop, 'confirmation_not_found:')
-            || $stop === 'confirmation_ambiguous'
-            || Str::startsWith($stop, 'confirmation_ambiguous:')
-            || $stop === 'form_still_open'
-            || Str::startsWith($stop, 'form_still_open:')
-            || $stop === 'form_validation'
-            || Str::startsWith($stop, 'form_validation:');
-        if (! $exhaustStops) {
-            return false;
-        }
-
+        // One confirm_only poll per Absenden. Any non-success outcome (thank-you miss,
+        // AI "other" on a listing page, form_validation, …) must cold-start — otherwise
+        // retries keep re-clicking the job CTA without reopening the ATS form.
+        unset($stop);
         $resume = $plan['resume'] ?? null;
         if (! is_array($resume)) {
             return false;

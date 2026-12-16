@@ -40,6 +40,7 @@ class ModeBFailureCatalogTest extends TestCase
             'confirmation_ambiguous' => ['confirmation_ambiguous', 'unclear'],
             'already_applied' => ['already_applied', 'already applied'],
             'other' => ['other', 'no thank-you'],
+            'page_unclear' => ['page_unclear', 'auto-retry navigation'],
             'form_still_open' => ['form_still_open', 'apply form still visible'],
             'form_validation' => ['form_validation', 'required/invalid fields'],
             'empty_document_upload' => ['empty_document_upload', 'not accepted on a present form slot'],
@@ -112,6 +113,18 @@ class ModeBFailureCatalogTest extends TestCase
         $this->assertStringContainsString('Telefon', $mapped['labelEn']);
         $this->assertStringContainsString('Zeugnis', $mapped['labelEn']);
         $this->assertTrue($mapped['needsHelp']);
+    }
+
+    public function test_missing_info_humanizes_machine_labels(): void
+    {
+        $mapped = ModeBFailureCatalog::resolve(
+            'missing_info:empty_required_select',
+            ApplyAttemptKind::HardFail,
+        );
+
+        $this->assertSame('missing_info', $mapped['code']);
+        $this->assertStringContainsString('Required dropdown', $mapped['labelEn']);
+        $this->assertStringNotContainsString('empty_required_select', $mapped['labelEn']);
     }
 
     public function test_missing_info_block_kind_needs_help(): void

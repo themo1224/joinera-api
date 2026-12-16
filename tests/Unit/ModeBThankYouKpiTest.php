@@ -71,6 +71,9 @@ class ModeBThankYouKpiTest extends TestCase
         $this->assertSame(0.25, $snapshot['staffResidual']['residualChallengeRate']);
         $this->assertSame(1, $snapshot['staffResidual']['residualKinds']['captcha']);
         $this->assertSame(0, $snapshot['staffResidual']['nonResidualChallengeCount']);
+        $this->assertArrayHasKey('takeoverOutcomes', $snapshot['staffResidual']);
+        $this->assertArrayHasKey('deadOnOpenRate', $snapshot['staffResidual']['takeoverOutcomes']);
+        $this->assertArrayHasKey('resumedAiCount', $snapshot['staffResidual']['takeoverOutcomes']);
     }
 
     public function test_captcha_solver_stops_are_excluded_from_goal_denominator(): void

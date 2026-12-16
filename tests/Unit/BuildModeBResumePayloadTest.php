@@ -196,6 +196,50 @@ class BuildModeBResumePayloadTest extends TestCase
         $this->assertCount(1, $resume['answers_all']);
     }
 
+    public function test_missing_info_after_absenden_cold_starts_not_confirm_only(): void
+    {
+        $application = $this->makeApplication();
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::HardFail,
+            'stop_reason' => 'missing_info:i30080',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'answers_all' => [
+                    ['field_id' => 'email', 'status' => 'mapped', 'value' => 'a@b.test'],
+                ],
+                'steps' => [
+                    ['step' => 1, 'action' => 'final_submit', 'url' => 'https://jobs.example/apply'],
+                ],
+            ],
+        ]);
+
+        $this->assertNull((new BuildModeBResumePayload)->forApplication($application));
+    }
+
+    public function test_cold_starts_after_confirm_only_other_blocker(): void
+    {
+        $application = $this->makeApplication();
+        ApplyAttempt::factory()->create([
+            'application_id' => $application->id,
+            'kind' => ApplyAttemptKind::HardFail,
+            'stop_reason' => 'other',
+            'form_plan' => [
+                'submit_clicked' => true,
+                'resume' => [
+                    'enabled' => true,
+                    'mode' => 'confirm_only',
+                    'from_attempt_id' => 643,
+                    'submit_guard' => true,
+                ],
+                'answers_all' => [],
+                'steps' => [],
+            ],
+        ]);
+
+        $this->assertNull((new BuildModeBResumePayload)->forApplication($application));
+    }
+
     public function test_omits_resume_for_missing_info_and_challenge(): void
     {
         $application = $this->makeApplication();

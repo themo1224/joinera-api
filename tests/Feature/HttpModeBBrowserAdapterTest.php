@@ -135,4 +135,21 @@ class HttpModeBBrowserAdapterTest extends TestCase
         $this->assertSame('company-mock-1', $result->confirmationReference);
         $this->assertSame(['vorname'], $result->formPlan['fill']['typed'] ?? null);
     }
+
+    public function test_maps_worker_hard_fail_to_identity_mismatch(): void
+    {
+        Http::fake([
+            'http://mode-b-worker.test/submit' => Http::response([
+                'outcome' => 'hard_fail',
+                'detail' => 'agent_stop_hard',
+                'form_plan' => ['version' => 1, 'ready' => false],
+            ], 200),
+        ]);
+
+        $result = app(HttpModeBBrowserAdapter::class)->submit(1, 'azubiyo', 59);
+
+        $this->assertSame(ModeBBrowserOutcome::IdentityMismatch, $result->outcome);
+        $this->assertSame('agent_stop_hard', $result->detail);
+        $this->assertFalse($result->formPlan['ready'] ?? true);
+    }
 }

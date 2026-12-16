@@ -59,11 +59,33 @@ final class MissingInfoProfileTargets
         if (preg_match('/\b(betreff|subject)\b/u', $hay) === 1) {
             return ['about'];
         }
+        // Login credentials — never Staff About; worker remaps to login_wall Take over.
+        if (self::isCredentialLabel($label)) {
+            return [];
+        }
         if (self::isUnmappedLabel($label)) {
             return [];
         }
 
         return ['about'];
+    }
+
+    /**
+     * Username / password / portal login labels — not profile Need fields.
+     */
+    public static function isCredentialLabel(string $label): bool
+    {
+        $hay = mb_strtolower(trim($label));
+        $hay = preg_replace('/[*：:]+/u', ' ', $hay) ?? $hay;
+        $hay = preg_replace('/\s+/u', ' ', trim($hay)) ?? $hay;
+        if ($hay === '') {
+            return false;
+        }
+        if (preg_match('/\b(passwort|password|passwd|kennwort|passwortwiederholung|password\s*confirm|confirm\s*password|repeat\s*password|passwort\s*wiederholen)\b/u', $hay) === 1) {
+            return true;
+        }
+
+        return preg_match('/\b(username|user\s*name|benutzername|benutzer|login|user[\s_-]?id|userid|kennung|sap[\s_-]?alias)\b/u', $hay) === 1;
     }
 
     /**
@@ -79,10 +101,125 @@ final class MissingInfoProfileTargets
         if (preg_match('/^antworten\[\d+\]$/u', $hay) === 1) {
             return true;
         }
+        // Opaque ui-id / machine codes (raw or humanized) — Staff paste path.
+        if (preg_match('/^ui-id-\d+$/u', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^empty_required_select$/u', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^required (field|dropdown)$/u', $hay) === 1) {
+            return true;
+        }
 
         $letters = preg_replace('/[^\p{L}]+/u', '', $hay) ?? '';
 
         return $letters === '' && preg_match('/\d/u', $hay) === 1;
+    }
+
+    /**
+     * Trap machine codes / opaque DOM ids that must not be shown raw to Staff.
+     */
+    public static function isWeakLabel(string $label): bool
+    {
+        $hay = trim($label);
+        if ($hay === '') {
+            return true;
+        }
+        if (preg_match('/^(empty_required_select|empty_required_hidden|aria-invalid|form_validation|required(\s+fields?|\s+selects?)?|select|field|hidden)$/iu', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^placeholder:/iu', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^ui-id-\d+$/iu', $hay) === 1) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Turn stop_reason / form_plan fragments into Staff-readable Need labels.
+     */
+    public static function humanizeLabel(string $label): string
+    {
+        $raw = trim($label);
+        if ($raw === '') {
+            return '';
+        }
+        if (preg_match('/^empty_required_select$/iu', $raw) === 1) {
+            return 'Required dropdown';
+        }
+        if (preg_match('/^empty_required_hidden$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^aria-invalid$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^placeholder:/iu', $raw) === 1) {
+            $inner = trim(substr($raw, strlen('placeholder:')));
+            if (
+                $inner !== ''
+                && mb_strlen($inner) <= 60
+                && preg_match('/bitte\s*w[äa]hlen|please\s*select|wählen\s*sie|nicht\s*ausgew/iu', $inner) !== 1
+            ) {
+                return $inner;
+            }
+
+            return 'Required dropdown';
+        }
+        if (preg_match('/^ui-id-\d+$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^required(\s+fields?|\s+selects?)?$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^powermail_field_(.+)$/iu', $raw, $m) === 1) {
+            return self::humanizeTechnicalToken($m[1]);
+        }
+        if (preg_match('/tx_powermail_pi1\[field\]\[([^\]]+)\]/iu', $raw, $m) === 1) {
+            return self::humanizeTechnicalToken($m[1]);
+        }
+
+        return $raw;
+    }
+
+    /**
+     * @internal
+     */
+    public static function humanizeTechnicalToken(string $token): string
+    {
+        $t = trim($token);
+        if ($t === '') {
+            return 'Required field';
+        }
+        if (preg_match('/^ui-id-\d+$/iu', $t) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/sicherheit|captcha|abfrage|spam|recaptcha/iu', $t) === 1) {
+            return 'Sicherheitsabfrage (Captcha)';
+        }
+        if (preg_match('/zeugnis/iu', $t) === 1) {
+            return 'Zeugnis';
+        }
+        if (preg_match('/lebenslauf|\bcv\b|resume/iu', $t) === 1) {
+            return 'Lebenslauf';
+        }
+        if (preg_match('/anschreiben|motivation|cover/iu', $t) === 1) {
+            return 'Anschreiben';
+        }
+        if (preg_match('/foto|photo|passbild/iu', $t) === 1) {
+            return 'Foto';
+        }
+        $spaced = preg_replace('/[_-]+/u', ' ', $t) ?? $t;
+        $spaced = preg_replace('/([a-zäöüß])([A-ZÄÖÜ])/u', '$1 $2', $spaced) ?? $spaced;
+        $spaced = trim(preg_replace('/\s+/u', ' ', $spaced) ?? $spaced);
+        if ($spaced === '') {
+            return 'Required field';
+        }
+
+        return mb_strtoupper(mb_substr($spaced, 0, 1)).mb_substr($spaced, 1);
     }
 
     /**
@@ -118,11 +255,22 @@ final class MissingInfoProfileTargets
         }
 
         $labels = [];
+        $seen = [];
         foreach (explode('|', $part) as $chunk) {
             $label = trim($chunk);
-            if ($label !== '') {
-                $labels[] = $label;
+            if ($label === '' || self::isCredentialLabel($label)) {
+                continue;
             }
+            $human = self::humanizeLabel($label);
+            if ($human === '') {
+                continue;
+            }
+            $key = mb_strtolower($human);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $labels[] = $human;
         }
 
         return $labels;

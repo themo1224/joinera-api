@@ -16,6 +16,24 @@ class MissingInfoProfileTargetsTest extends TestCase
         $this->assertSame([], MissingInfoProfileTargets::labelsFromStopReason('captcha'));
     }
 
+    public function test_humanizes_machine_and_opaque_labels(): void
+    {
+        $this->assertSame('Required dropdown', MissingInfoProfileTargets::humanizeLabel('empty_required_select'));
+        $this->assertSame('Required field', MissingInfoProfileTargets::humanizeLabel('ui-id-230'));
+        $this->assertSame(
+            'Sicherheitsabfrage (Captcha)',
+            MissingInfoProfileTargets::humanizeLabel('powermail_field_sicherheitsabfragebitteergebnisseintragen'),
+        );
+        $this->assertSame(
+            ['Required dropdown'],
+            MissingInfoProfileTargets::labelsFromStopReason('missing_info:empty_required_select'),
+        );
+        $this->assertSame(
+            ['Required field'],
+            MissingInfoProfileTargets::labelsFromStopReason('missing_info:ui-id-230|ui-id-235'),
+        );
+    }
+
     public function test_phone_and_unknown_targets(): void
     {
         $this->assertSame(['phone'], MissingInfoProfileTargets::forLabel('Telefon'));
@@ -39,6 +57,12 @@ class MissingInfoProfileTargetsTest extends TestCase
         $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Betreff*'));
         $this->assertSame(['work_residence_note'], MissingInfoProfileTargets::forLabel('Staatsangehörigkeit'));
         $this->assertSame([], MissingInfoProfileTargets::forLabel('antworten[298]'));
+        $this->assertTrue(MissingInfoProfileTargets::isCredentialLabel('username'));
+        $this->assertTrue(MissingInfoProfileTargets::isCredentialLabel('password'));
+        $this->assertTrue(MissingInfoProfileTargets::isCredentialLabel('Benutzername'));
+        $this->assertFalse(MissingInfoProfileTargets::isCredentialLabel('Telefon'));
+        $this->assertSame([], MissingInfoProfileTargets::forLabel('username'));
+        $this->assertSame([], MissingInfoProfileTargets::forLabel('password'));
     }
 
     public function test_live_stop_labels_split_mapped_and_unmapped(): void

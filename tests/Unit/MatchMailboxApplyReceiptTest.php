@@ -13,6 +13,8 @@ class MatchMailboxApplyReceiptTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // Regex-path coverage; AI fallback tested in SuggestModeBMailReceiptTest.
+        config(['joinera.mode_b.ai_mail_receipt.enabled' => false]);
         $this->matcher = new MatchMailboxApplyReceipt;
     }
 

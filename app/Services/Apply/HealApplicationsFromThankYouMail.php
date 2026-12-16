@@ -56,6 +56,7 @@ final class HealApplicationsFromThankYouMail
             $classified = $this->matcher->classify(
                 (string) $message->subject,
                 $message->body_text,
+                is_string($message->from_address ?? null) ? $message->from_address : null,
             );
             if (! $classified['ok']) {
                 $skipped++;

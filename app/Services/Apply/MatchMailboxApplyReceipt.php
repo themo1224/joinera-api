@@ -3,7 +3,8 @@
 namespace App\Services\Apply;
 
 /**
- * Pure matcher: inbound GMX mail → employer apply receipt (not portal registration).
+ * Matcher: inbound GMX mail → employer apply receipt (not portal registration).
+ * A6 — regex first; AI fallback when regex misses (signup still hard-rejected by regex).
  */
 final class MatchMailboxApplyReceipt
 {
@@ -20,10 +21,15 @@ final class MatchMailboxApplyReceipt
     private const REJECT_SUBJECT_RE =
         '/registrierung\s+im\s+bewerberportal|registrierung\s+bei|account\s+(activation|verification)|passwort\s*(reset|zur[uü]ck)|kennwort|ersatzkennwort|willkommen\s+bei\s+gmx|freemail\s+postfach/iu';
 
+    public function __construct(
+        private readonly ?SuggestModeBMailReceipt $suggestMailReceipt = null,
+    ) {
+    }
+
     /**
      * @return array{ok: bool, reason: string, matched_phrase: string|null}
      */
-    public function classify(string $subject, ?string $bodyText = null): array
+    public function classify(string $subject, ?string $bodyText = null, ?string $fromAddress = null): array
     {
         $subject = trim($subject);
         $body = trim((string) $bodyText);
@@ -52,6 +58,30 @@ final class MatchMailboxApplyReceipt
                 'reason' => 'body_receipt',
                 'matched_phrase' => mb_substr($m[0] ?? $body, 0, 200),
             ];
+        }
+
+        // A6 — AI fallback when regex has no hit.
+        $suggest = $this->suggestMailReceipt ?? (app()->bound(SuggestModeBMailReceipt::class)
+            ? app(SuggestModeBMailReceipt::class)
+            : null);
+        if ($suggest !== null) {
+            $ai = $suggest->handle([
+                'subject' => $subject,
+                'body' => $body,
+                'from' => $fromAddress,
+            ]);
+            if (($ai['source'] ?? null) === 'ai' && ($ai['kind'] ?? null) === 'apply_receipt') {
+                return [
+                    'ok' => true,
+                    'reason' => 'ai_receipt',
+                    'matched_phrase' => is_string($ai['matched_phrase'] ?? null)
+                        ? mb_substr($ai['matched_phrase'], 0, 200)
+                        : mb_substr($subject !== '' ? $subject : $body, 0, 200),
+                ];
+            }
+            if (($ai['source'] ?? null) === 'ai' && ($ai['kind'] ?? null) === 'signup') {
+                return ['ok' => false, 'reason' => 'registration_or_account', 'matched_phrase' => null];
+            }
         }
 
         return ['ok' => false, 'reason' => 'not_receipt', 'matched_phrase' => null];

@@ -34,7 +34,7 @@ Match `api/.env` `DB_PORT` / `APP_URL` and `admin/.env.local` `JOINERA_API_URL` 
    - Prefer an existing Candidate with mailbox already `ready` if you will open threads.
    - Or create + attach during the demo and **stop at status** if sync is flaky.
 5. Sidebar only: Operations + Governance from nav. Do not Cmd+K into starter routes.
-6. Keep the kill list (below) visible. Do not open the notification bell (template mock).
+6. Keep the kill list (below) visible.
 
 **Stop conditions:** 5xx on applicants / profile / credentials → abort that step. Empty or suspicious mailbox threads after attach → close inbox, do not chase IMAP.
 
@@ -70,7 +70,7 @@ CEO apply-persona shortcut: [APPLY_CEO_DEMO_WALKTHROUGH.md](./APPLY_CEO_DEMO_WAL
 | Staff (`/dashboard/staff`) | Mock operators UI; create does not mint Laravel logins |
 | Document templates (`/dashboard/document-templates`) | Local studio; not apply PDF generate API |
 | `/about`, Terms, Privacy | Fine if asked; not the product story |
-| **Do not open:** `/dashboard/forms*`, `/product*`, `/kanban`, `/chat`, `/ai-chat`, `/notifications`, `/react-query`, `/elements/icons`, `/dashboard/users` | Starter junk; not in nav |
+| **Do not open:** `/dashboard/forms*`, `/product*`, `/kanban`, `/chat`, `/ai-chat`, `/react-query`, `/elements/icons`, `/dashboard/users` | Starter junk; not in nav |
 
 **Blocks** (`/dashboard/blocks`) is **live** for list + break-glass — safe for the CEO walkthrough. Do not then open Audit expecting the same event.
 
@@ -100,8 +100,8 @@ CEO apply-persona shortcut: [APPLY_CEO_DEMO_WALKTHROUGH.md](./APPLY_CEO_DEMO_WAL
 
 ## Five lies never to imply
 
-1. **Blocks / Audit / Staff operators page** = necessarily production-backed UI (still mock in panel).
-2. **Notification bell** = live ops alerts.
+1. **Blocks / Audit / Staff operators page** = necessarily production-backed UI (Audit + Staff operators still mock in panel; Blocks list is live).
+2. **Telegram push** = configured only when `TELEGRAM_BOT_TOKEN` + `TELEGRAM_OPS_CHAT_ID` are set (bell itself is live via `/api/v1/ops/alerts`).
 3. **Document templates** gallery = the per-apply PDF generate pipeline (that lives on application docs APIs).
 4. **Mailbox threads** = always live (hybrid mock fallback if message APIs unavailable).
 5. **Cmd+K starter routes** = product.

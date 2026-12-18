@@ -3,6 +3,7 @@
 namespace App\Services\Docs;
 
 use App\Models\Profile;
+use App\Support\CvBodyFormAnswerStrip;
 use App\Support\CvDateDisplay;
 use App\Support\CvLanguageDisplay;
 
@@ -17,6 +18,8 @@ class BuildCvBodyDraftFromProfile
         $sections = [];
 
         $about = trim((string) ($aboutOverride ?? $profile->about ?? ''));
+        // Form-replay Label:value lines stay on profile.about; never put them in Über mich.
+        $about = CvBodyFormAnswerStrip::stripLabeledFormAnswerLines($about);
         if ($about !== '') {
             $sections[] = "Über mich\n".$about;
         }
@@ -167,7 +170,10 @@ class BuildCvBodyDraftFromProfile
         }
         $note = $this->str($profile->work_residence_note ?? null);
         if ($note !== null) {
-            $lines[] = 'Hinweis: '.$note;
+            $note = CvBodyFormAnswerStrip::stripLabeledFormAnswerLines($note);
+            if ($note !== '') {
+                $lines[] = 'Hinweis: '.$note;
+            }
         }
         $occupation = $this->str($profile->preferred_occupation ?? null);
         if ($occupation !== null) {

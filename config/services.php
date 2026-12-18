@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'telegram' => [
+        'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        'ops_chat_id' => env('TELEGRAM_OPS_CHAT_ID'),
+    ],
+
 ];

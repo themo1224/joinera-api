@@ -110,6 +110,25 @@ return [
         'apply' => env('JOINERA_QUEUE_APPLY', 'apply'),
     ],
 
+    // Staff ops notifications (AdminAlert bell + Telegram P0 push).
+    'notifications' => [
+        'push_enabled' => filter_var(env('JOINERA_NOTIFICATIONS_PUSH_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        // Admin UI origin for deep-links in Telegram messages (e.g. https://admin.joinera.example).
+        'admin_base_url' => rtrim((string) env('JOINERA_ADMIN_BASE_URL', ''), '/'),
+        // Skip duplicate P0 pushes for the same fingerprint within this window (0 = off).
+        'dedupe_seconds' => max(0, (int) env('JOINERA_NOTIFICATIONS_DEDUPE_SECONDS', 120)),
+        'quiet_hours' => [
+            // Empty start/end = quiet hours disabled. Overnight OK (e.g. 22:00 → 07:00).
+            'start' => trim((string) env('JOINERA_NOTIFICATIONS_QUIET_START', '')),
+            'end' => trim((string) env('JOINERA_NOTIFICATIONS_QUIET_END', '')),
+            'timezone' => (string) env('JOINERA_NOTIFICATIONS_QUIET_TZ', 'Europe/Berlin'),
+        ],
+        'telegram' => [
+            'bot_token' => (string) env('TELEGRAM_BOT_TOKEN', ''),
+            'chat_id' => (string) env('TELEGRAM_OPS_CHAT_ID', ''),
+        ],
+    ],
+
     'match' => [
         // When true (default), RematchCandidateAgainstListings SQL-prefilters
         // DE-compatible country (null, blank, or DE) and industry-compatible

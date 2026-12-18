@@ -20,8 +20,17 @@ class MissingInfoProfileTargetsTest extends TestCase
     {
         $this->assertSame('Required dropdown', MissingInfoProfileTargets::humanizeLabel('empty_required_select'));
         $this->assertSame('Required field', MissingInfoProfileTargets::humanizeLabel('ui-id-230'));
+        $this->assertSame('Required field', MissingInfoProfileTargets::humanizeLabel('custom_attribute_5099531'));
+        $this->assertSame('Required field', MissingInfoProfileTargets::humanizeLabel('form'));
+        $this->assertSame('Required field', MissingInfoProfileTargets::humanizeLabel('form_data11'));
+        $this->assertSame('Schulabschluss', MissingInfoProfileTargets::humanizeLabel('Schulabschluss  multiselect'));
         $this->assertSame(
-            'Sicherheitsabfrage (Captcha)',
+            '',
+            MissingInfoProfileTargets::humanizeLabel('Drücken Sie die Eingabetaste, um das Dokument hochzuladen'),
+        );
+        // Captcha tokens are omitted — never a Staff About title.
+        $this->assertSame(
+            '',
             MissingInfoProfileTargets::humanizeLabel('powermail_field_sicherheitsabfragebitteergebnisseintragen'),
         );
         $this->assertSame(
@@ -31,6 +40,39 @@ class MissingInfoProfileTargetsTest extends TestCase
         $this->assertSame(
             ['Required field'],
             MissingInfoProfileTargets::labelsFromStopReason('missing_info:ui-id-230|ui-id-235'),
+        );
+        $this->assertSame(
+            ['Required field', 'Schulabschluss'],
+            MissingInfoProfileTargets::labelsFromStopReason(
+                'missing_info:custom_attribute_5099531|form|Schulabschluss  multiselect|Drücken Sie die Eingabetaste, um das Dokument hochzuladen|form_data11',
+            ),
+        );
+        $this->assertTrue(MissingInfoProfileTargets::isUnmappedLabel('custom_attribute_5099531'));
+        $this->assertTrue(MissingInfoProfileTargets::isNonProfileMissingLabel('Stichwortsuche (z.B. *pflege*)'));
+        $this->assertSame(
+            [],
+            MissingInfoProfileTargets::labelsFromStopReason(
+                'missing_info:Stichwortsuche (z.B. *erzieh*, *pflege* oder *pädagog*)',
+            ),
+        );
+    }
+
+    public function test_filter_and_captcha_are_non_profile_and_dropped_from_stop_reason(): void
+    {
+        $this->assertTrue(MissingInfoProfileTargets::isNonProfileMissingLabel('v-0-filter-label-2'));
+        $this->assertTrue(MissingInfoProfileTargets::isNonProfileMissingLabel('filter-label-2'));
+        $this->assertTrue(MissingInfoProfileTargets::isNonProfileMissingLabel('Sicherheitsabfrage (Captcha)'));
+        $this->assertTrue(MissingInfoProfileTargets::isNonProfileMissingLabel(
+            'Sicherheitsabfrage (Bitte Ergebnis eintragen)',
+        ));
+        $this->assertFalse(MissingInfoProfileTargets::isNonProfileMissingLabel('Bewerbung intern/extern'));
+        $this->assertSame([], MissingInfoProfileTargets::forLabel('v-0-filter-label-2'));
+        $this->assertSame([], MissingInfoProfileTargets::forLabel('Sicherheitsabfrage (Captcha)'));
+        $this->assertSame(
+            ['Telefon'],
+            MissingInfoProfileTargets::labelsFromStopReason(
+                'missing_info:Telefon|v-0-filter-label-2|Sicherheitsabfrage (Captcha)|powermail_field_sicherheitsabfrage',
+            ),
         );
     }
 
@@ -56,7 +98,21 @@ class MissingInfoProfileTargetsTest extends TestCase
         $this->assertSame(['phone'], MissingInfoProfileTargets::forLabel('Mobil'));
         $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Betreff*'));
         $this->assertSame(['work_residence_note'], MissingInfoProfileTargets::forLabel('Staatsangehörigkeit'));
+        $this->assertSame(['education'], MissingInfoProfileTargets::forLabel('Schulabschluss'));
+        $this->assertSame(['available_from'], MissingInfoProfileTargets::forLabel('Beginn der Ausbildung, Bitte wählen'));
+        $this->assertSame(['about'], MissingInfoProfileTargets::forLabel('Angaben zur Schwerbehinderung'));
+        $this->assertSame(
+            ['about'],
+            MissingInfoProfileTargets::forLabel('Für welchen Standort interessierst Du Dich? auswählen'),
+        );
+        $this->assertSame(
+            ['about'],
+            MissingInfoProfileTargets::forLabel('Besteht derzeit eine Beschäftigung bei Asklepios? *'),
+        );
         $this->assertSame([], MissingInfoProfileTargets::forLabel('antworten[298]'));
+        $this->assertTrue(MissingInfoProfileTargets::isUnmappedLabel('LABEL_LG_FFC_1'));
+        $this->assertTrue(MissingInfoProfileTargets::isUnmappedLabel('LABEL_LG_FFC_10'));
+        $this->assertSame([], MissingInfoProfileTargets::forLabel('LABEL_LG_FFC_1'));
         $this->assertTrue(MissingInfoProfileTargets::isCredentialLabel('username'));
         $this->assertTrue(MissingInfoProfileTargets::isCredentialLabel('password'));
         $this->assertTrue(MissingInfoProfileTargets::isCredentialLabel('Benutzername'));

@@ -433,13 +433,20 @@ class MailboxTest extends TestCase
         $this->assertSame(Role::User, $first->fresh()->role);
     }
 
-    public function test_sync_all_job_dispatches_per_ready_mailbox(): void
+    public function test_sync_all_job_dispatches_per_ready_and_failed_mailbox(): void
     {
         Queue::fake();
 
         $ready = MailboxIdentity::factory()->ready()->create([
             'address' => 'ready@gmx.de',
             'domain' => 'gmx.de',
+        ]);
+        $failed = MailboxIdentity::factory()->create([
+            'address' => 'failed@gmx.de',
+            'domain' => 'gmx.de',
+            'state' => MailboxState::Failed,
+            'password' => 'ok',
+            'last_sync_error' => 'gmx_auth_failed',
         ]);
         MailboxIdentity::factory()->pending()->create([
             'address' => 'pending@gmx.de',
@@ -448,9 +455,13 @@ class MailboxTest extends TestCase
 
         (new \App\Jobs\SyncAllReadyGmxMailboxesJob)->handle();
 
-        Queue::assertPushed(SyncGmxMailboxJob::class, function (SyncGmxMailboxJob $job) use ($ready): bool {
-            return $job->mailboxIdentityId === $ready->id;
+        $pushed = [];
+        Queue::assertPushed(SyncGmxMailboxJob::class, function (SyncGmxMailboxJob $job) use (&$pushed): bool {
+            $pushed[] = $job->mailboxIdentityId;
+
+            return true;
         });
+        $this->assertEqualsCanonicalizing([$ready->id, $failed->id], $pushed);
     }
 
     public function test_staff_sync_now_upserts_and_returns_count(): void

@@ -129,6 +129,31 @@ class SubmitApplicationClaimTest extends TestCase
         $this->assertSame(ApplicationStatus::Paused, $application->fresh()->status);
     }
 
+    public function test_failed_mailbox_is_healed_before_claim(): void
+    {
+        config([
+            'joinera.mailbox.mode' => 'gmx_manual',
+            'joinera.mailbox.driver' => 'fake',
+            'joinera.mailbox.allowed_hosts' => ['gmx.de', 'gmx.net'],
+        ]);
+
+        $application = $this->makeClaimableApplication(mailboxReady: true);
+        $mailbox = MailboxIdentity::query()->where('user_id', $application->user_id)->first();
+        $this->assertNotNull($mailbox);
+        $mailbox->forceFill([
+            'state' => MailboxState::Failed,
+            'last_sync_error' => 'gmx_auth_failed',
+            'password' => 'GmxSecret1!',
+        ])->save();
+
+        $attempt = app(ClaimApplyingApplication::class)->handle($application->id);
+
+        $this->assertNotNull($attempt);
+        $this->assertNull($attempt->kind);
+        $this->assertSame(MailboxState::Ready, $mailbox->fresh()->state);
+        $this->assertNull($mailbox->fresh()->last_sync_error);
+    }
+
     public function test_ready_non_gmx_mailbox_writes_hard_fail_attempt(): void
     {
         $application = $this->makeClaimableApplication(mailboxReady: true, mailboxAddress: 'person@gmail.com');

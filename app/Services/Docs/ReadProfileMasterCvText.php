@@ -3,6 +3,7 @@
 namespace App\Services\Docs;
 
 use App\Models\Profile;
+use App\Support\CvBodyFormAnswerStrip;
 
 /**
  * Staff read of the applicant master CV body (stored or ephemeral profile draft).
@@ -21,7 +22,8 @@ class ReadProfileMasterCvText
         $stored = trim((string) ($profile->master_cv_body ?? ''));
         if ($stored !== '') {
             return [
-                'text' => $stored,
+                // Strip Über mich form-answer junk from already-polluted masters for prepare/preview.
+                'text' => CvBodyFormAnswerStrip::stripUeberMichLabeledLines($stored),
                 'source' => 'stored',
                 'hasStored' => true,
             ];

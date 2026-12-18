@@ -3,8 +3,9 @@
 namespace App\Support;
 
 /**
- * Strip form/UI junk (APM nationality option dumps, "nicht ausgewählt", Bitte wählen)
- * from profile free-text before persistence. Keep clean "Staatsangehörigkeit: …" lines.
+ * Strip form/UI junk (APM nationality option dumps, "nicht ausgewählt", Bitte wählen,
+ * captcha/filter Label:value lines) from profile free-text before persistence.
+ * Keep clean "Staatsangehörigkeit: …" and useful form-replay Label:value lines.
  */
 final class SanitizeProfileFreeText
 {
@@ -12,6 +13,12 @@ final class SanitizeProfileFreeText
 
     private const PLACEHOLDER_LINE_RE =
         '/^(bitte\s*(w[äa]hlen|ausw[äa]hlen)|dokument-?typ\s*w[äa]hlen|w[äa]hlen\s*sie|please\s*select|select\s*(a\s*)?(type|document)|nicht\s*ausgew[äa]hlt|not\s*selected|keine\s*angabe|—|-|\.{3}|…)[\s.…\-]*$/iu';
+
+    /**
+     * Same shape as Plan 40 / upsertLabeledLines (`Label: value`).
+     * Colon only — never treat hyphens in ids like v-0-filter-label-2 as separators.
+     */
+    private const LABELED_LINE_RE = '/^\s*([^:\n]{2,120}?)\s*:\s*(.+?)\s*$/u';
 
     /**
      * @return array{about: ?string, work_residence_note: ?string}
@@ -139,6 +146,10 @@ final class SanitizeProfileFreeText
             if ($withoutPlaceholder !== $line && self::looksLikeNationalityOptionDump($withoutPlaceholder)) {
                 continue;
             }
+            // Captcha / job-board filter Label:value — never persist on About.
+            if (self::isJunkLabeledFormAnswerLine($line)) {
+                continue;
+            }
             $kept[] = $line;
         }
 
@@ -155,6 +166,21 @@ final class SanitizeProfileFreeText
         }
 
         return mb_substr($joined, 0, self::MAX_CHARS);
+    }
+
+    /**
+     * Label:value lines whose label is a non-profile missing_info junk key.
+     */
+    public static function isJunkLabeledFormAnswerLine(string $line): bool
+    {
+        $t = trim($line);
+        if ($t === '' || preg_match(self::LABELED_LINE_RE, $t, $m) !== 1) {
+            return false;
+        }
+
+        $label = trim($m[1]);
+
+        return MissingInfoProfileTargets::isNonProfileMissingLabel($label);
     }
 
     private static function isPlaceholderOnly(string $text): bool

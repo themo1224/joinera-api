@@ -109,4 +109,30 @@ class SanitizeProfileFreeTextTest extends TestCase
         $this->assertSame($about, SanitizeProfileFreeText::sanitizeAbout($about));
         $this->assertNull(SanitizeProfileFreeText::extractNationalityLabel($about));
     }
+
+    #[Test]
+    public function junk_filter_and_captcha_label_lines_are_dropped_useful_label_value_kept(): void
+    {
+        $about = "Zuverlässig und lernbereit.\n"
+            ."v-0-filter-label-2: Koch / Köchin — Ausbildung 2027, Vollzeit\n"
+            ."Sicherheitsabfrage (Bitte Ergebnis eintragen): 8\n"
+            ."Bewerbung intern/extern: extern\n"
+            ."SCHULABSCHLUSSNOTE: 4";
+
+        $clean = SanitizeProfileFreeText::sanitizeAbout($about);
+
+        $this->assertNotNull($clean);
+        $this->assertStringContainsString('Zuverlässig und lernbereit.', $clean);
+        $this->assertStringContainsString('Bewerbung intern/extern: extern', $clean);
+        $this->assertStringContainsString('SCHULABSCHLUSSNOTE: 4', $clean);
+        $this->assertStringNotContainsString('filter-label', $clean);
+        $this->assertStringNotContainsString('Sicherheitsabfrage', $clean);
+        $this->assertTrue(SanitizeProfileFreeText::isJunkLabeledFormAnswerLine(
+            'v-0-filter-label-2: Koch listing',
+        ));
+        $this->assertFalse(SanitizeProfileFreeText::isJunkLabeledFormAnswerLine(
+            'Bewerbung intern/extern: extern',
+        ));
+    }
 }
+

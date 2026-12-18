@@ -39,6 +39,7 @@ use App\Http\Controllers\StaffPrioritiesController;
 use App\Http\Controllers\StaffProfileController;
 use App\Http\Controllers\StaffSiteIdentityController;
 use App\Http\Controllers\StaffSubIndustryController;
+use App\Http\Controllers\StaffAdminAlertController;
 use App\Http\Controllers\StaffUserController;
 use Illuminate\Support\Facades\Route;
 
@@ -171,6 +172,9 @@ Route::prefix('v1')->group(function () {
 
         Route::get('ops/reports', [StaffOpsReportController::class, 'show'])->middleware('staff');
         Route::get('ops/blocks', [StaffBlockEventController::class, 'index'])->middleware('staff');
+        Route::get('ops/alerts', [StaffAdminAlertController::class, 'index'])->middleware('staff');
+        Route::post('ops/alerts/read-all', [StaffAdminAlertController::class, 'markAllRead'])->middleware('staff');
+        Route::post('ops/alerts/{adminAlert}/read', [StaffAdminAlertController::class, 'markRead'])->middleware('staff');
         Route::post('site-identities/{siteIdentity}/break-glass', [StaffBreakGlassController::class, 'store'])
             ->middleware('staff');
 

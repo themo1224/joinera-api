@@ -25,6 +25,7 @@ class AdminAlertFactory extends Factory
             'payload' => [
                 'intake_run_id' => fake()->numberBetween(1, 100),
             ],
+            'read_at' => null,
         ];
     }
 
@@ -36,6 +37,28 @@ class AdminAlertFactory extends Factory
             'payload' => [
                 'intake_run_id' => $intakeRunId,
             ],
+        ]);
+    }
+
+    public function applyChallenge(int $applicationId, int $userId = 1): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'kind' => AdminAlert::KIND_APPLY_CHALLENGE,
+            'site' => 'company',
+            'payload' => [
+                'needs_help' => true,
+                'message' => 'Needs help: Mode B paused',
+                'user_id' => $userId,
+                'application_id' => $applicationId,
+                'observed_kind' => 'captcha',
+            ],
+        ]);
+    }
+
+    public function read(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'read_at' => now(),
         ]);
     }
 }

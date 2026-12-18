@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Contracts\MailboxInboundSync;
 use App\Enums\ApplicationStatus;
 use App\Enums\ApplyAttemptKind;
 use App\Enums\ApprovalStatus;
@@ -17,6 +18,7 @@ use App\Services\Azubiyo\AzubiyoExternalApplyResolver;
 use App\Support\ApplyUrlPreference;
 use App\Support\GmxAddressValidator;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * Exclusive Mode B claim for an Application already in applying.
@@ -39,6 +41,9 @@ class ClaimApplyingApplication
 
     public function handle(int $applicationId): ?ApplyAttempt
     {
+        // Heal Failed GMX outside the claim lock — IMAP must not hold lockForUpdate.
+        $this->healFailedMailboxBeforeClaim($applicationId);
+
         return DB::transaction(function () use ($applicationId): ?ApplyAttempt {
             /** @var Application|null $application */
             $application = Application::query()->whereKey($applicationId)->lockForUpdate()->first();
@@ -162,6 +167,39 @@ class ClaimApplyingApplication
         }
 
         return $profile->isComplete($user->cvAsset);
+    }
+
+    /**
+     * One inline Sync-now equivalent when the apply mailbox is Failed.
+     * Transient GMX blips left mailboxes Failed until Staff clicked Sync;
+     * claim would hard-fail mailbox_not_ready even though credentials were fine.
+     */
+    private function healFailedMailboxBeforeClaim(int $applicationId): void
+    {
+        $userId = Application::query()->whereKey($applicationId)->value('user_id');
+        if ($userId === null) {
+            return;
+        }
+
+        /** @var MailboxIdentity|null $mailbox */
+        $mailbox = MailboxIdentity::query()
+            ->where('user_id', $userId)
+            ->where('state', MailboxState::Failed)
+            ->first();
+
+        if ($mailbox === null || (string) $mailbox->password === '') {
+            return;
+        }
+
+        if (! app(GmxAddressValidator::class)->isAllowed((string) $mailbox->address)) {
+            return;
+        }
+
+        try {
+            app(MailboxInboundSync::class)->sync($mailbox);
+        } catch (Throwable) {
+            // GmxImapSync / FakeMailboxInboundSync already persist Failed + error.
+        }
     }
 
     private function mailboxReady(Application $application): bool

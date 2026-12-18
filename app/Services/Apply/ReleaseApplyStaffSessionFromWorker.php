@@ -3,6 +3,7 @@
 namespace App\Services\Apply;
 
 use App\Models\ApplyStaffSession;
+use App\Services\RecordStaffParkReleasedAlert;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -18,6 +19,10 @@ class ReleaseApplyStaffSessionFromWorker
 
     public const REASON_ABANDONED = 'abandoned';
 
+    public function __construct(
+        private readonly RecordStaffParkReleasedAlert $recordParkReleasedAlert,
+    ) {}
+
     /**
      * @return array{ok: true, session: ApplyStaffSession|null}|array{ok: false, code: string}
      */
@@ -28,7 +33,7 @@ class ReleaseApplyStaffSessionFromWorker
             return ['ok' => false, 'code' => 'invalid_reason'];
         }
 
-        return DB::transaction(function () use ($workerSessionId, $normalized): array {
+        $result = DB::transaction(function () use ($workerSessionId, $normalized): array {
             /** @var ApplyStaffSession|null $session */
             $session = ApplyStaffSession::query()
                 ->where('worker_session_id', $workerSessionId)
@@ -36,7 +41,7 @@ class ReleaseApplyStaffSessionFromWorker
                 ->first();
 
             if ($session === null) {
-                return ['ok' => true, 'session' => null];
+                return ['ok' => true, 'session' => null, 'newly_released' => false];
             }
 
             if (! $session->isOpen()) {
@@ -45,7 +50,11 @@ class ReleaseApplyStaffSessionFromWorker
                     $session->save();
                 }
 
-                return ['ok' => true, 'session' => $session->fresh()];
+                return [
+                    'ok' => true,
+                    'session' => $session->fresh(),
+                    'newly_released' => false,
+                ];
             }
 
             if ($normalized === self::REASON_EXPIRED) {
@@ -57,8 +66,24 @@ class ReleaseApplyStaffSessionFromWorker
             $session->release_reason = $normalized;
             $session->save();
 
-            return ['ok' => true, 'session' => $session->fresh()];
+            return [
+                'ok' => true,
+                'session' => $session->fresh(),
+                'newly_released' => true,
+            ];
         });
+
+        if (
+            ($result['newly_released'] ?? false) === true
+            && $result['session'] instanceof ApplyStaffSession
+        ) {
+            $this->recordParkReleasedAlert->handle($result['session'], $normalized);
+        }
+
+        return [
+            'ok' => true,
+            'session' => $result['session'] ?? null,
+        ];
     }
 
     private function normalizeReason(string $reason): ?string

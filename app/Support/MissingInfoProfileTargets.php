@@ -56,6 +56,24 @@ final class MissingInfoProfileTargets
         if (preg_match('/staatsangeh[öo]rigkeit|nationalit[äa]t|citizenship/u', $hay) === 1) {
             return ['work_residence_note'];
         }
+        if (
+            preg_match('/\b(schulabschluss|graduation|abschlussart|höchster\s+schulabschluss)\b/u', $hay) === 1
+            && preg_match('/deutschland\s+gemacht|gemacht\?/u', $hay) !== 1
+        ) {
+            return ['education'];
+        }
+        if (
+            preg_match('/\b(ausbildungsbeginn|beginn\s+der\s+ausbildung|start\s+der\s+ausbildung|eintrittstermin|available\s*from|verfügbar\s*ab)\b/u', $hay) === 1
+        ) {
+            return ['available_from'];
+        }
+        if (
+            preg_match('/\b(schwerbehinder|disability|behindertenausweis)\b/u', $hay) === 1
+            || preg_match('/\b(bevorzugter\s+standort|welchem\s+standort|welchen\s+standort|standort\s+interess)\b/u', $hay) === 1
+            || preg_match('/\b(beschäftigung\s+bei|bereits\s+beschäftigt|already\s+employ|beim\s+arbeitgeber)\b/u', $hay) === 1
+        ) {
+            return ['about'];
+        }
         if (preg_match('/\b(betreff|subject)\b/u', $hay) === 1) {
             return ['about'];
         }
@@ -63,11 +81,65 @@ final class MissingInfoProfileTargets
         if (self::isCredentialLabel($label)) {
             return [];
         }
+        // Job-board filters / captcha — Take over or skip; never About Label:value.
+        if (self::isNonProfileMissingLabel($label)) {
+            return [];
+        }
         if (self::isUnmappedLabel($label)) {
             return [];
         }
 
         return ['about'];
+    }
+
+    /**
+     * Job listing filters and captcha — not Staff profile Need fields.
+     */
+    public static function isNonProfileMissingLabel(string $label): bool
+    {
+        $hay = mb_strtolower(trim($label));
+        $hay = preg_replace('/[*：:]+/u', ' ', $hay) ?? $hay;
+        $hay = preg_replace('/\s+/u', ' ', trim($hay)) ?? $hay;
+        if ($hay === '') {
+            return false;
+        }
+
+        if (preg_match('/filter-label|tx_dwfbjobs|dwfbjobs|\[filter\]\[|v-0-filter-label/iu', $hay) === 1) {
+            return true;
+        }
+
+        // Job-board search widgets / upload a11y chrome — never Staff About inputs.
+        if (preg_match('/stichwortsuche|keyword\s*search|suchbegriff/iu', $hay) === 1) {
+            return true;
+        }
+        if (self::isA11yChromeLabel($label)) {
+            return true;
+        }
+
+        if (preg_match(
+            '/captcha|sicherheitsabfrage|sicherheitszeichen|recaptcha|spamschutz|abgebildeten\s+zeichen/iu',
+            $hay,
+        ) === 1) {
+            return true;
+        }
+
+        return preg_match('/sicherheitsabfrage\s*\(\s*captcha\s*\)/iu', $hay) === 1;
+    }
+
+    /**
+     * Screen-reader / upload instruction text mistaken for a form question.
+     */
+    public static function isA11yChromeLabel(string $label): bool
+    {
+        $hay = trim($label);
+        if ($hay === '') {
+            return false;
+        }
+
+        return preg_match(
+            '/drücken\s+sie\s+die\s+eingabetaste|press\s+(enter|the\s+enter)|um\s+das\s+dokument\s+hochzuladen|to\s+upload\s+the\s+document|Datei\s+hierher\s+ziehen|drag\s+(and\s+)?drop\s+(a\s+)?file/iu',
+            $hay,
+        ) === 1;
     }
 
     /**
@@ -101,8 +173,23 @@ final class MissingInfoProfileTargets
         if (preg_match('/^antworten\[\d+\]$/u', $hay) === 1) {
             return true;
         }
-        // Opaque ui-id / machine codes (raw or humanized) — Staff paste path.
+        // Opaque ui-id / ATS machine codes (raw or humanized) — Staff paste / Take over path.
         if (preg_match('/^ui-id-\d+$/u', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^custom_attribute_\d+$/u', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^form_data\d*$/u', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^label[_-]?lg[_-]?[a-z0-9_]+$/u', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^label_[a-z]{1,6}_\w+$/u', $hay) === 1 && preg_match('/[äöüß]/u', $hay) !== 1) {
+            return true;
+        }
+        if (preg_match('/^form$/u', $hay) === 1) {
             return true;
         }
         if (preg_match('/^empty_required_select$/u', $hay) === 1) {
@@ -126,13 +213,22 @@ final class MissingInfoProfileTargets
         if ($hay === '') {
             return true;
         }
-        if (preg_match('/^(empty_required_select|empty_required_hidden|aria-invalid|form_validation|required(\s+fields?|\s+selects?)?|select|field|hidden)$/iu', $hay) === 1) {
+        if (preg_match('/^(empty_required_select|empty_required_hidden|aria-invalid|form_validation|required(\s+fields?|\s+selects?)?|select|field|hidden|form)$/iu', $hay) === 1) {
             return true;
         }
         if (preg_match('/^placeholder:/iu', $hay) === 1) {
             return true;
         }
         if (preg_match('/^ui-id-\d+$/iu', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^custom_attribute_\d+$/iu', $hay) === 1) {
+            return true;
+        }
+        if (preg_match('/^form_data\d*$/iu', $hay) === 1) {
+            return true;
+        }
+        if (self::isA11yChromeLabel($hay)) {
             return true;
         }
 
@@ -148,6 +244,9 @@ final class MissingInfoProfileTargets
         if ($raw === '') {
             return '';
         }
+        if (self::isA11yChromeLabel($raw) || self::isNonProfileMissingLabel($raw)) {
+            return '';
+        }
         if (preg_match('/^empty_required_select$/iu', $raw) === 1) {
             return 'Required dropdown';
         }
@@ -155,6 +254,9 @@ final class MissingInfoProfileTargets
             return 'Required field';
         }
         if (preg_match('/^aria-invalid$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^form$/iu', $raw) === 1) {
             return 'Required field';
         }
         if (preg_match('/^placeholder:/iu', $raw) === 1) {
@@ -172,6 +274,18 @@ final class MissingInfoProfileTargets
         if (preg_match('/^ui-id-\d+$/iu', $raw) === 1) {
             return 'Required field';
         }
+        if (preg_match('/^custom_attribute_\d+$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^form_data\d*$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^label[_-]?lg[_-]?[a-z0-9_]+$/iu', $raw) === 1) {
+            return 'Required field';
+        }
+        if (preg_match('/^label_[a-z]{1,6}_\w+$/iu', $raw) === 1 && preg_match('/[äöüß]/u', $raw) !== 1) {
+            return 'Required field';
+        }
         if (preg_match('/^required(\s+fields?|\s+selects?)?$/iu', $raw) === 1) {
             return 'Required field';
         }
@@ -180,6 +294,17 @@ final class MissingInfoProfileTargets
         }
         if (preg_match('/tx_powermail_pi1\[field\]\[([^\]]+)\]/iu', $raw, $m) === 1) {
             return self::humanizeTechnicalToken($m[1]);
+        }
+
+        // Inspect often glues the control type onto the visible label.
+        $stripped = preg_replace(
+            '/\s+(multiselect|select-one|select|dropdown|checkbox|radio|textarea|fileinput|file)$/iu',
+            '',
+            $raw,
+        ) ?? $raw;
+        $stripped = trim(preg_replace('/\s+/u', ' ', $stripped) ?? $stripped);
+        if ($stripped !== '' && strcasecmp($stripped, $raw) !== 0) {
+            return $stripped;
         }
 
         return $raw;
@@ -197,8 +322,17 @@ final class MissingInfoProfileTargets
         if (preg_match('/^ui-id-\d+$/iu', $t) === 1) {
             return 'Required field';
         }
+        // Opaque ATS ids — never "Custom attribute 5099531" style titles.
+        if (
+            preg_match('/^custom_attribute_\d+$/iu', $t) === 1
+            || preg_match('/^form_data\d*$/iu', $t) === 1
+            || preg_match('/^form$/iu', $t) === 1
+        ) {
+            return 'Required field';
+        }
+        // Captcha is Take-over only — never a Staff About title.
         if (preg_match('/sicherheit|captcha|abfrage|spam|recaptcha/iu', $t) === 1) {
-            return 'Sicherheitsabfrage (Captcha)';
+            return '';
         }
         if (preg_match('/zeugnis/iu', $t) === 1) {
             return 'Zeugnis';
@@ -258,11 +392,19 @@ final class MissingInfoProfileTargets
         $seen = [];
         foreach (explode('|', $part) as $chunk) {
             $label = trim($chunk);
-            if ($label === '' || self::isCredentialLabel($label)) {
+            if (
+                $label === ''
+                || self::isCredentialLabel($label)
+                || self::isNonProfileMissingLabel($label)
+            ) {
                 continue;
             }
             $human = self::humanizeLabel($label);
-            if ($human === '') {
+            if (
+                $human === ''
+                || self::isCredentialLabel($human)
+                || self::isNonProfileMissingLabel($human)
+            ) {
                 continue;
             }
             $key = mb_strtolower($human);
